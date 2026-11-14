@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="es-CO">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Renta Clara · Vista adaptable</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font: 14px/1.5 system-ui;
+        background: #dfe6d7;
+        color: #173f3d;
+      }
+      header {
+        display: flex;
+        gap: 20px;
+        align-items: center;
+        flex-wrap: wrap;
+        padding: 16px 24px;
+        background: #f7f8ef;
+        border-bottom: 1px solid #cbd7c1;
+        position: sticky;
+        top: 0;
+        z-index: 2;
+      }
+      label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+      }
+      select,
+      button,
+      a {
+        font: inherit;
+        min-height: 40px;
+        border: 1px solid #c4d4b9;
+        border-radius: 7px;
+        background: white;
+        color: #173f3d;
+        padding: 8px 12px;
+      }
+      a {
+        text-decoration: none;
+      }
+      button {
+        cursor: pointer;
+      }
+      a:last-child {
+        margin-left: auto;
+      }
+      main {
+        padding: 24px;
+        overflow: auto;
+      }
+      iframe {
+        display: block;
+        margin: auto;
+        border: 1px solid #b7c6ac;
+        border-radius: 12px;
+        box-shadow: 0 10px 40px #183d3020;
+        background: #f7f8ef;
+      }
+      small {
+        color: #527346;
+      }
+      select:focus-visible,
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #176c52;
+        outline-offset: 3px;
+      }
+      iframe {
+        border: 0;
+        outline: 1px solid #b7c6ac;
+      }
+      #frame-holder {
+        margin: auto;
+        position: relative;
+      }
+      #device {
+        position: absolute;
+        top: 0;
+        left: 0;
+        transform-origin: top left;
+      }
+      .inspector {
+        max-width: 960px;
+        margin: 20px auto;
+        font-size: 12px;
+      }
+      .inspector pre {
+        white-space: pre-wrap;
+        background: #f7f8ef;
+        border: 1px solid #cbd7c1;
+        border-radius: 8px;
+        padding: 14px;
+      }
+      body.capture-view > header,
+      body.capture-view > .inspector {
+        display: none;
+      }
+      body.capture-view > main {
+        padding: 0;
+      }
+      body.capture-view #device {
+        border-radius: 0;
+        box-shadow: none;
+        outline: none;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>Renta Clara</strong
+      ><label
+        >Ancho
+        <select id="width">
+          <option value="320">320 px · Móvil pequeño</option>
+          <option value="390">390 px · Móvil</option>
+          <option value="768">768 px · Tableta</option>
+          <option value="785">785 px · Ventana de comentarios</option>
+          <option value="1440">1440 px · Escritorio</option>
+        </select></label
+      ><label
+        >Vista
+        <select id="route">
+          <option value="inicio">Resumen</option>
+          <option value="revisar">Por revisar</option>
+          <option value="detalle/saldo-bancolombia">Detalle</option>
+          <option value="resumen">Resultado</option>
+          <option value="documentos">Soportes</option>
+        </select></label
+      ><button id="top">Ir arriba</button
+      ><button id="bottom">Ir al final</button
+      ><small id="dimensions" role="status"></small
+      ><a href="./#/inicio" target="_blank" rel="noopener">Abrir producto</a>
+    </header>
+    <main>
+      <div id="frame-holder">
+        <iframe
+          title="Producto Renta Clara, vista adaptable"
+          id="device"
+        ></iframe>
+      </div>
+    </main>
+    <section class="inspector">
+      <button id="check-view">Comprobar vista</button>
+      <button id="actions">Ver acciones</button>
+      <pre id="view-report" aria-live="polite">
+Comprobación de la vista renderizada, sin consultar datos guardados.</pre
+      >
+      <pre id="focus-report" aria-live="polite">
+La comprobación de foco registra únicamente controles visibles.</pre
+      >
+    </section>
+    <script>
+      const query = new URLSearchParams(location.search),
+        width = document.querySelector("#width"),
+        route = document.querySelector("#route"),
+        device = document.querySelector("#device");
+      width.value = ["320", "390", "768", "785", "1440"].includes(
+        query.get("width"),
+      )
+        ? query.get("width")
+        : "390";
+      route.value = [...route.options].some(
+        (option) => option.value === query.get("route"),
+      )
+        ? query.get("route")
+        : "inicio";
+      const fit = query.get("ajustar") === "si";
+      const capture = query.get("captura") === "si";
+      const requestedHeight = Number(query.get("height"));
+      const frameHeight = () =>
+        [529, 844, 960].includes(requestedHeight)
+          ? requestedHeight
+          : Number(width.value) < 768
+            ? 844
+            : 960;
+      document.body.classList.toggle("capture-view", capture);
+      const before = query.get("version") === "antes";
+      const isolated = query.get("prueba") === "refinamiento";
+      const disclosure = new URLSearchParams();
+      for (const key of ["calculo", "explicacion"])
+        if (query.get(key)) disclosure.set(key, query.get(key));
+      const holder = document.querySelector("#frame-holder");
+      if (before) {
+        document.querySelector("#top").disabled = true;
+        document.querySelector("#bottom").disabled = true;
+        document.querySelector("#check-view").disabled = true;
+        document.querySelector("#actions").disabled = true;
+      }
+      document.querySelector("header>strong").textContent = before
+        ? "Renta Clara · Antes"
+        : "Renta Clara";
+      function fitFrame() {
+        const targetWidth = Number(width.value),
+          targetHeight = frameHeight();
+        const scale = fit
+          ? Math.min(
+              1,
+              (innerWidth - (capture ? 0 : 48)) / targetWidth,
+              (innerHeight -
+                document.querySelector("header").offsetHeight -
+                (capture ? 0 : 48)) /
+                targetHeight,
+            )
+          : 1;
+        device.style.transform = "scale(" + Math.max(0.25, scale) + ")";
+        holder.style.width = targetWidth * Math.max(0.25, scale) + "px";
+        holder.style.height = targetHeight * Math.max(0.25, scale) + "px";
+      }
+      function measure() {
+        const doc = device.contentDocument;
+        if (!doc) {
+          document.querySelector("#dimensions").textContent =
+            "Ventana configurada: " + width.value + " px · Captura anterior";
+          return;
+        }
+        document.querySelector("#dimensions").textContent =
+          "Ventana: " +
+          doc.documentElement.clientWidth +
+          " px · Contenido: " +
+          doc.documentElement.scrollWidth +
+          " px · " +
+          (doc.documentElement.scrollWidth <= doc.documentElement.clientWidth
+            ? "Sin desborde horizontal"
+            : "Revisar desborde");
+      }
+      device.addEventListener("load", () => {
+        measure();
+        const doc = device.contentDocument;
+        if (!doc) return;
+        doc.addEventListener("focusin", (event) => {
+          const control = event.target;
+          if (!control.matches("a,button,select,input,textarea,summary"))
+            return;
+          device.contentWindow.requestAnimationFrame(() => {
+            const rect = control.getBoundingClientRect();
+            const nav = doc.querySelector(".mobile-nav");
+            const navTop =
+              nav &&
+              device.contentWindow.getComputedStyle(nav).display !== "none"
+                ? nav.getBoundingClientRect().top
+                : device.contentWindow.innerHeight;
+            const modal = control.closest("dialog[open]");
+            document.querySelector("#focus-report").textContent =
+              JSON.stringify(
+                {
+                  label:
+                    control.textContent.trim().slice(0, 100) ||
+                    control.getAttribute("aria-label"),
+                  top: Math.round(rect.top),
+                  bottom: Math.round(rect.bottom),
+                  height: Math.round(rect.height),
+                  navigationTop: Math.round(navTop),
+                  visibleAboveNavigation:
+                    Boolean(modal) || (rect.top >= 0 && rect.bottom <= navTop),
+                  modalAboveNavigation: Boolean(modal),
+                },
+                null,
+                2,
+              );
+          });
+        });
+      });
+      function update() {
+        device.style.width = width.value + "px";
+        device.style.height = frameHeight() + "px";
+        device.src =
+          (before ? "http://127.0.0.1:4175/" : "./") +
+          (isolated && !before ? "?prueba=refinamiento" : "") +
+          "#/" +
+          route.value +
+          (disclosure.size ? "?" + disclosure : "");
+        history.replaceState(
+          null,
+          "",
+          "?width=" +
+            width.value +
+            "&route=" +
+            route.value +
+            (fit ? "&ajustar=si" : "") +
+            (capture ? "&captura=si" : "") +
+            ([529, 844, 960].includes(requestedHeight)
+              ? "&height=" + requestedHeight
+              : "") +
+            (before ? "&version=antes" : "") +
+            (isolated ? "&prueba=refinamiento" : "") +
+            (disclosure.size ? "&" + disclosure : ""),
+        );
+        document.querySelector("#dimensions").textContent =
+          "Ventana del producto: " + width.value + " px";
+        fitFrame();
+      }
+      width.addEventListener("change", update);
+      route.addEventListener("change", update);
+      window.addEventListener("resize", fitFrame);
+      document.querySelector("#check-view").addEventListener("click", () => {
+        const doc = device.contentDocument,
+          win = device.contentWindow;
+        const style = (selector) => {
+          const node = doc.querySelector(selector);
+          return node ? win.getComputedStyle(node).fontSize : null;
+        };
+        const rect = (selector) => {
+          const node = Array.from(doc.querySelectorAll(selector)).find(
+            (candidate) => candidate.getBoundingClientRect().width > 0,
+          );
+          if (!node) return null;
+          const r = node.getBoundingClientRect();
+          return {
+            left: Math.round(r.left),
+            right: Math.round(r.right),
+            width: Math.round(r.width),
+            top: Math.round(r.top),
+            bottom: Math.round(r.bottom),
+            height: Math.round(r.height),
+          };
+        };
+        const report = {
+          viewport: {
+            width: doc.documentElement.clientWidth,
+            height: win.innerHeight,
+            contentWidth: doc.documentElement.scrollWidth,
+          },
+          heading: doc.querySelector("h1")?.textContent,
+          instructions: style(".next-step-cue p") ?? style(".readiness-copy p"),
+          explanation: style(".explanation-details>p"),
+          action:
+            style(".preparation-steps .button") ??
+            style(".readiness-next .button"),
+          sourceMetadata: style(".source-location"),
+          reviewExplanation: style(".review-description"),
+          brandMark: rect(".brand-person"),
+          stageDrawing: rect(".stage-strip .illustrated"),
+          reviewDrawing: rect(".issue-glyph .illustrated"),
+          readinessAction: rect(".readiness-next .button"),
+          overviewAction: rect(".hero-next-action"),
+          overviewHref: doc
+            .querySelector(".hero-next-action")
+            ?.getAttribute("href"),
+          overviewActionStyle: doc.querySelector(".hero-next-action")
+            ? {
+                font: style(".hero-next-action"),
+                background: win.getComputedStyle(
+                  doc.querySelector(".hero-next-action"),
+                ).backgroundColor,
+                color: win.getComputedStyle(
+                  doc.querySelector(".hero-next-action"),
+                ).color,
+              }
+            : null,
+          supportCard: rect(".document-catalog article"),
+          supportTitle: style(".catalog-top h2"),
+          supportMetadata: style(".catalog-facts"),
+          supportLink: rect(".document-catalog article>.text-link"),
+          faceOutsideBrand: Array.from(
+            doc.querySelectorAll("svg.art-person, svg.brand-person"),
+          ).filter((svg) => !svg.closest(".brand, .mobile-brand")).length,
+          compactMobileIcons: doc.querySelectorAll(".mobile-nav .nav-compact")
+            .length,
+          decorativeArt: {
+            count: doc.querySelectorAll(
+              "svg.illustrated, svg.brand-person, svg.nav-compact",
+            ).length,
+            allHiddenFromAssistiveReading: Array.from(
+              doc.querySelectorAll(
+                "svg.illustrated, svg.brand-person, svg.nav-compact",
+              ),
+            ).every(
+              (svg) =>
+                svg.getAttribute("aria-hidden") === "true" &&
+                svg.getAttribute("focusable") === "false",
+            ),
+          },
+          nextStepCue: rect(".next-step-cue"),
+          comparison: rect(".comparison-panel"),
+          navigation: rect(".mobile-nav"),
+          focusedControl: doc.activeElement?.textContent?.trim().slice(0, 100),
+          focusedBounds: rect(":focus"),
+          openDialog: rect("dialog[open]"),
+          dialogContentWidth:
+            doc.querySelector("dialog[open]")?.scrollWidth ?? null,
+          dialogClientWidth:
+            doc.querySelector("dialog[open]")?.clientWidth ?? null,
+        };
+        document.querySelector("#view-report").textContent = JSON.stringify(
+          report,
+          null,
+          2,
+        );
+        measure();
+      });
+      document
+        .querySelector("#top")
+        .addEventListener("click", () =>
+          device.contentWindow.scrollTo({ top: 0, behavior: "instant" }),
+        );
+      document.querySelector("#actions").addEventListener("click", () => {
+        const doc = device.contentDocument;
+        const target = doc.querySelector(
+          ".preparation-workflow, .illustrative-section, .review-row, .document-catalog, .next-issue",
+        );
+        target?.scrollIntoView({ block: "start", behavior: "instant" });
+        window.scrollTo({ top: 0, behavior: "instant" });
+      });
+      document.querySelector("#bottom").addEventListener("click", () =>
+        device.contentWindow.scrollTo({
+          top: device.contentDocument.documentElement.scrollHeight,
+          behavior: "instant",
+        }),
+      );
+      update();
+    </script>
+  </body>
+</html>

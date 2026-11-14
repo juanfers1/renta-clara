@@ -1,0 +1,11 @@
+---
+name: Reportar un fallo
+about: Compartir una reproducción con datos sintéticos
+labels: bug
+---
+
+## Qué pasó
+
+Versión o commit, plataforma, pasos, resultado observado y resultado esperado.
+
+Usa cuentas y documentos sintéticos. Para problemas de acceso o exposición de información, sigue la guía de seguridad del repositorio.

@@ -1,0 +1,6 @@
+**
+!Worker.Dockerfile
+!requirements.txt
+!extraction.py
+!exogena_reader.py
+!worker_entry.py

@@ -1,0 +1,41 @@
+# Local data, coursework, and generated artifacts
+/var/
+/tmp/
+/output/
+/outputs/
+/work/
+/homework/
+/integrations/
+*.sqlite
+*.sqlite3
+*.sqlite*
+*.db
+*.db-*
+*.sparseimage
+*.sparsebundle/
+*.pdf
+*.xls
+*.xlsm
+*.xlsx
+*.zip
+!/samples/*.pdf
+!/samples/*.xlsx
+
+# Local configuration and secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Development caches and metadata
+.DS_Store
+.idea/
+.vscode/
+node_modules/
+.pytest_cache/
+.coverage
+__pycache__/
+*.pyc
+.venv/

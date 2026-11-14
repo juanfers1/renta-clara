@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="es-CO">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Renta Clara · Familia ilustrada</title>
+    <link rel="stylesheet" href="./product.css?v=7" />
+    <link rel="stylesheet" href="./identity.css?v=7" />
+    <style>
+      main {
+        max-width: 1060px;
+        padding: 24px 30px;
+        margin: auto;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        margin-bottom: 20px;
+      }
+      h1 {
+        font-size: 25px;
+      }
+      header p {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 5px;
+      }
+      header a {
+        font-size: 13px;
+        text-decoration: underline;
+        text-underline-offset: 4px;
+        white-space: nowrap;
+      }
+      section {
+        border-top: 1px solid var(--line);
+        padding-top: 20px;
+        margin-top: 20px;
+      }
+      .brand-board {
+        display: flex;
+        gap: 24px;
+        align-items: center;
+      }
+      .brand-board .brand-symbol {
+        width: 116px;
+        height: 116px;
+      }
+      .brand-board h2 {
+        font-size: 30px;
+      }
+      .brand-board p {
+        font-size: 14px;
+        color: var(--muted);
+        max-width: 46ch;
+        margin-top: 8px;
+      }
+      .drawing-grid {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        gap: 14px;
+      }
+      .drawing-grid figure {
+        margin: 0;
+        text-align: center;
+      }
+      .drawing-grid .illustrated {
+        width: 66px;
+        height: 66px;
+      }
+      .drawing-grid figcaption {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 5px;
+      }
+      .dark-examples {
+        display: flex;
+        gap: 18px;
+        align-items: center;
+        background: var(--forest);
+        color: var(--paper);
+        border-radius: 14px;
+        padding: 14px 18px;
+        margin-top: 20px;
+        font-size: 13px;
+      }
+      .dark-examples .illustrated {
+        width: 32px;
+        height: 32px;
+        --art-wash: #9de66f;
+      }
+      .dark-examples .nav-compact {
+        width: 24px;
+        height: 24px;
+        --art-ink: #f7f8ef;
+      }
+      .dark-examples .divider {
+        width: 1px;
+        height: 28px;
+        background: #4b6b5b;
+      }
+      footer {
+        margin-top: 14px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      @media (max-width: 650px) {
+        main {
+          padding: 22px 20px;
+        }
+        header {
+          flex-wrap: wrap;
+        }
+        .drawing-grid {
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        .brand-board {
+          gap: 16px;
+        }
+        .brand-board .brand-symbol {
+          width: 96px;
+          height: 96px;
+        }
+        .brand-board h2 {
+          font-size: 26px;
+        }
+        .drawing-grid .illustrated {
+          width: 58px;
+          height: 58px;
+        }
+        .dark-examples {
+          flex-wrap: wrap;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <h1>Una identidad más cercana.</h1>
+          <p>
+            Persona de marca y mini-ilustraciones originales para Renta Clara.
+          </p>
+        </div>
+        <a href="./#/inicio">Abrir producto</a>
+      </header>
+      <div class="brand-board" id="brand-board"></div>
+      <section><div class="drawing-grid" id="drawing-grid"></div></section>
+      <div class="dark-examples" id="dark-examples"></div>
+      <footer>
+        Lámina de diseño, no estado de una declaración. El personaje no
+        representa una IA ni un profesional asignado.
+      </footer>
+    </main>
+    <script type="module">
+      import {
+        brandMark,
+        pictogram,
+        compactNavIcon,
+      } from "./identity-art.mjs?v=7";
+      document.querySelector("#brand-board").innerHTML =
+        brandMark +
+        "<div><h2>Renta Clara</h2><p>Tu renta, con contexto.</p><p>Un gesto amable, contornos bosque y el lima que ya hace parte de la marca.</p></div>";
+      document.querySelector("#drawing-grid").innerHTML = [
+        ["file", "Documento"],
+        ["scan", "Lectura"],
+        ["compare", "Comparación"],
+        ["bank", "Banco"],
+        ["payroll", "Laboral"],
+        ["health", "Salud"],
+        ["reviewer", "Revisión sin avatar"],
+      ]
+        .map(
+          ([name, label]) =>
+            "<figure>" +
+            pictogram(name) +
+            "<figcaption>" +
+            label +
+            "</figcaption></figure>",
+        )
+        .join("");
+      document.querySelector("#dark-examples").innerHTML =
+        compactNavIcon("home") +
+        compactNavIcon("review") +
+        compactNavIcon("file") +
+        compactNavIcon("result") +
+        '<span class="divider"></span><span>Navegación móvil: formas simplificadas para 24 px.</span>';
+    </script>
+  </body>
+</html>

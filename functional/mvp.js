@@ -1,0 +1,896 @@
+import {brandMark, pictogram, compactNavIcon} from '/static/identity-art.mjs?v=8';
+
+const app = document.querySelector('#app');
+const dialog = document.querySelector('#source-dialog');
+const message = document.querySelector('#message');
+const labels = {identity:'Identificación',year:'Año gravable',account:'Número completo de cuenta',currency:'Moneda',date:'Fecha de corte',ownership:'Titularidad',concept:'Concepto',issuer_nit:'NIT de la entidad de la cuenta',balance:'Saldo de la cuenta'};
+const employmentTaxLabels={gross:'Total de ingresos brutos',health:'Aportes obligatorios de salud',pension:'Aportes obligatorios de pensión'};
+const employmentLabels={identity:'Identificación',year:'Año gravable',issuer_nit:'NIT del empleador',wages:'Pagos por salarios',withholding:'Retención en la fuente',...employmentTaxLabels};
+const employmentKinds=['employment_first','employment_second'];
+const receiptKind='filing_receipt';
+const kinds = {draft:'Anexo al borrador',bank:'Certificado bancario',employment_first:'Certificado del primer empleo',
+  employment_second:'Certificado del segundo empleo',filing_receipt:'Constancia que guardaste'};
+const contextKinds = {note:'Nota de contexto',request:'Solicitud de información (no enviada)',proposal:'Propuesta para revisión profesional',response:'Respuesta a una aclaración'};
+const reviewKinds={comment:'Observación de la persona revisora',request:'Solicitud de aclaración',conclusion:'Revisión acotada registrada',followup:'Seguimiento de aclaración cerrado'};
+const humanLabels={no_iniciada:'No iniciada',observaciones_registradas:'Observaciones registradas',requiere_aclaracion:'Requiere aclaración',aclaracion_respondida:'Aclaración respondida · pendiente de revisión',revision_acotada_registrada:'Revisión acotada registrada',solo_registros_anteriores:'Sin revisión vigente'};
+const humanLabel=()=>humanLabels[snap?.human_review]??'No iniciada';
+const isOwner=()=>snap?.role!=='reviewer';
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = value => {
+  if(value === null || value === undefined) return 'Sin dato';
+  const n = BigInt(value), a = n < 0n ? -n : n;
+  return (n<0n?'−':'')+'$ '+(a/100n).toLocaleString('es-CO')+(a%100n?','+(a%100n).toString().padStart(2,'0'):'');
+};
+let session = {user:null,csrf:null}, snap = null, cases = [], renderId = 0, toastTimer, returnFocus, refreshing=false;
+const reauth=document.querySelector('#reauth-dialog'), submissions=new WeakMap();
+const dirtyForm=()=>app.querySelector('form[data-dirty="yes"],form[data-pending="yes"]:not([data-form="guide-question"])');
+let pausedUser=null;
+let renderedRoute=location.hash,pendingNavigation=null,restoreHash=false;
+function askNavigation(destination,button){
+  pendingNavigation=destination;returnFocus=button;
+  dialog.innerHTML='<h2 id="source-title">Tienes cambios sin guardar.</h2><p>Tu texto o selección de archivo sigue en esta vista. Puedes quedarte para guardarlo o descartarlo y continuar. Lo que ya guardaste en el servidor no se pierde.</p><div class="mvp-actions"><button class="button secondary" data-close>Quedarme para guardar</button><button class="button primary lime" data-leave-unsaved>Descartar cambios y continuar</button></div>';
+  dialog.showModal();dialog.querySelector('[data-close]').focus();
+}
+function pauseSession(){
+  if(!session.user||reauth.open)return;
+  pausedUser=session.user;session.csrf=null;
+  if(dialog.open)dialog.close();
+  app.inert=true;
+  reauth.innerHTML=`<h2 id="reauth-title">Tu sesión venció o se cerró.</h2><p>Lo guardado sigue en el servidor. Conservamos los cambios sin guardar y el archivo seleccionado en esta pestaña; no actualices ni cierres la página todavía.</p><form class="mvp-form"><label>Cuenta<input name="email" value="${esc(pausedUser.email)}" readonly autocomplete="username"></label><label>Contraseña<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="current-password"></label><button class="button primary lime">Iniciar sesión y continuar</button></form><button class="mvp-link quiet-button" data-discard-session>Descartar cambios sin guardar y salir</button>`;
+  reauth.showModal();reauth.querySelector('[name=password]').focus();
+}
+reauth.addEventListener('cancel',event=>event.preventDefault());
+reauth.addEventListener('close',()=>{reauth.innerHTML='';});
+reauth.addEventListener('click',event=>{
+  if(event.target.closest('[data-discard-session]')){
+    app.inert=false;reauth.close();pausedUser=null;session={user:null,csrf:null};snap=null;cases=[];location.hash='/login';render();
+  }
+});
+reauth.addEventListener('submit',async event=>{
+  event.preventDefault();const form=event.target,button=form.querySelector('button');if(button.disabled)return;
+  button.disabled=true;
+  try{
+    const next=await api('/api/auth/login',{email:pausedUser.email,password:new FormData(form).get('password')});
+    session=next;pausedUser=null;app.inert=false;reauth.close();authChannel?.postMessage('changed');
+    await refreshEvidence();toast('Sesión restablecida. Revisa y vuelve a guardar los cambios pendientes.');
+  }catch(error){formError(form,error);}finally{button.disabled=false;}
+});
+async function refreshEvidence(){
+  if(!snap||!session.user||reauth.open)return;
+  const caseId=snap.case.id,revision=snap.revision,route=location.hash;
+  let next;
+  try{next=await api('/api/cases/'+caseId);}catch(error){
+    if(error.status===404||error.status===403){clearPrivateView();toast('Este caso ya no está disponible para tu cuenta. El acceso pudo haberse revocado.');await render(false);return;}
+    throw error;
+  }
+  if(!snap||snap.case.id!==caseId||route!==location.hash)return;
+  const annualChanged=annualStamp(next.annual)!==annualStamp(snap.annual);
+  if(next.revision===revision&&next.review_revision===snap.review_revision&&!annualChanged){
+    if(!dirtyForm()&&(next.prepared!==snap.prepared||next.notes.length!==snap.notes.length||JSON.stringify(next.reviews)!==JSON.stringify(snap.reviews)||JSON.stringify(next.access)!==JSON.stringify(snap.access)))await render(false);
+    return;
+  }
+  if(dirtyForm()){
+    if(dialog.open)dialog.close();
+    app.querySelectorAll('.mvp-comparison,.mvp-exogena-comparison,.mvp-readiness,.mvp-hero,.mvp-stage-strip,.mvp-review-history,.annual-result,.annual-answer').forEach(el=>el.hidden=true);
+    app.querySelectorAll('.mvp-context-list li').forEach(el=>{
+      if(!el.querySelector('[data-stale-context]')){
+        const label=document.createElement('strong');label.dataset.staleContext='yes';label.textContent='Evidencia anterior: revisar vigencia';el.prepend(label);
+      }
+    });
+    if(!document.querySelector('#evidence-changed')){
+      const notice=document.createElement('div');notice.id='evidence-changed';notice.className='mvp-notice';notice.setAttribute('role','alert');
+      notice.innerHTML='<strong>La evidencia o el contexto cambió en otra ventana.</strong>Ocultamos las conclusiones anteriores. Tus cambios siguen aquí, pero no se han guardado. Actualiza antes de confirmar, preparar o registrar una revisión.<div class="mvp-actions"><button class="button secondary" data-action="refresh-evidence">Revisar la evidencia actual</button></div>';
+      app.querySelector('main').prepend(notice);
+    }
+  }else await render(false);
+}
+const authChannel=typeof BroadcastChannel==='undefined'?null:new BroadcastChannel('renta-clara-auth-v1');
+async function refreshSession(){
+  if(refreshing)return;refreshing=true;
+  try{
+    const next=await api('/api/auth/session');
+    if(!next.user&&session.user){pauseSession();return;}
+    if(next.user?.id!==session.user?.id){
+      app.inert=false;if(reauth.open)reauth.close();pausedUser=null;
+      reauth.innerHTML='';dialog.innerHTML='';
+      ++renderId;session=next;snap=null;cases=[];
+      if(dialog.open)dialog.close();
+      app.innerHTML='<main><p>Actualizando tu sesión…</p></main>';
+      await render(false);
+    }else {session=next;await refreshEvidence();}
+  }catch{ /* Keep user-entered context on temporary connectivity failure. */ }
+  finally{refreshing=false;}
+}
+if(authChannel)authChannel.onmessage=()=>refreshSession();
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshSession();});
+setInterval(refreshSession,60000);
+const path = () => location.hash.slice(1).split('/').filter(Boolean);
+const href = (page='inicio') => '#/caso/'+snap.case.id+'/'+page;
+const action = (label,url,cls='lime') => `<a class="button ${cls}" href="${esc(url)}">${esc(label)} <span aria-hidden="true">→</span></a>`;
+const heading = (title,description,art='review') => `<div class="mvp-page-heading"><div><div class="mvp-top-label">${esc(snap?.case.label ?? 'Tu espacio privado')}${snap?' · Año '+esc(snap.case.year):''}</div><h1 tabindex="-1">${title}</h1><p>${description}</p></div><div class="mvp-heading-art">${pictogram(art)}</div></div>`;
+
+async function api(url,data){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000);
+  let response;
+  try{response = await fetch(url,{signal:controller.signal,credentials:'same-origin',method:data===undefined?'GET':'POST',headers:data===undefined?{}:{'Content-Type':'application/json','X-CSRF-Token':session.csrf??''},body:data===undefined?undefined:JSON.stringify(data)});}
+  catch{throw new Error(data===undefined?'No hay conexión. Intenta de nuevo cuando el servidor esté disponible.':'Se interrumpió la conexión y no pudimos confirmar el resultado. Conserva estos datos y vuelve a intentar; el mismo envío no se guardará dos veces.');}
+  finally{clearTimeout(timer);}
+  let result;
+  try{result=await response.json();}
+  catch{throw new Error('La respuesta se interrumpió. Revisa la conexión y vuelve a intentar el mismo envío; no duplicará lo guardado.');}
+  if(response.status===401)pauseSession();
+  if(!response.ok){const error=new Error(result.error || 'No pudimos completar la operación.');error.status=response.status;throw error;}
+  return result;
+}
+function submitOnce(form,url,payload){
+  const fingerprint=JSON.stringify(payload),previous=submissions.get(form);
+  const operation=previous?.fingerprint===fingerprint?previous.operation:crypto.randomUUID().replaceAll('-','');
+  submissions.set(form,{fingerprint,operation});
+  return api(url,{...payload,operation_id:operation});
+}
+function toast(text){message.textContent=text;message.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>message.hidden=true,6500);}
+function formError(form,error){let el=form.querySelector('.mvp-error');if(!el){el=document.createElement('p');el.className='mvp-error';el.setAttribute('role','alert');form.prepend(el);}el.textContent=error.message;el.scrollIntoView({block:'nearest'});}
+function clearPrivateView(){
+  if(dialog.open)dialog.close();dialog.innerHTML='';snap=null;
+  app.innerHTML='<main><p>Actualizando el acceso a tu espacio…</p></main>';location.hash='/casos';
+}
+
+function auth(){
+  snap = null;
+  const route = path()[0] || 'login', isRegister=route==='register', forgot=route==='forgot', reset=route==='reset';
+  const protectedMode = location.protocol === 'https:';
+  if (protectedMode && (forgot || reset)) {
+    return `<main id="main-content" class="auth-layout"><section class="mvp-card"><h2>Recupera tu acceso</h2><p>Pide a quien administra el volumen que restablezca tu contraseña desde el equipo local.</p><a class="mvp-link" href="#/login">Volver a iniciar sesión</a></section></main>`;
+  }
+  const title = isRegister?'Crea tu espacio privado':forgot?'Recupera tu acceso':reset?'Elige una contraseña nueva':'Qué bueno tenerte aquí.';
+  return `<main id="main-content" class="auth-layout"><section class="auth-intro"><a class="brand" href="#/login">${brandMark}<span>Renta Clara<small class="brand-caption">Tu renta, con contexto</small></span></a><div class="mvp-top-label">MVP funcional · ${protectedMode?'modo protegido':'desarrollo local'}</div><h1>Las cifras tienen una historia.</h1><p>Reúne tus soportes, comprende las diferencias y prepara el contexto para tu contador.</p><div class="auth-art">${pictogram('folder')}</div><div class="mvp-notice"><strong>Un espacio real, separado del demo</strong>Los casos y archivos se guardan en este servidor local. Todavía no está listo para un piloto con información tributaria real.</div><a class="mvp-link" href="/demo/#/inicio" target="_blank" rel="noopener">Explorar el demo ilustrado ↗</a></section><section class="mvp-card"><h2>${title}</h2><p class="mvp-plain-summary">${forgot?'No hay proveedor de correo conectado. El enlace se entrega al operador en el buzón privado local; no se envía por correo.':reset?'El token vence a los 30 minutos y solo se puede usar una vez. Recuperar la cuenta cierra todas sus sesiones.':'Tu cuenta no contiene los datos ficticios del prototipo anterior.'}</p><form class="mvp-form" data-form="${reset?'reset':forgot?'forgot':isRegister?'register':'login'}">
+  ${!reset?'<label>Correo electrónico<input name="email" type="email" autocomplete="username" required maxlength="200"></label>':''}
+  ${!forgot?`<label>${reset?'Nueva contraseña':'Contraseña'}<input name="password" type="password" autocomplete="${isRegister||reset?'new-password':'current-password'}" required minlength="12" maxlength="128"><small>Mínimo 12 caracteres. Usa una contraseña distinta de las de otros servicios.</small></label>`:''}
+  ${reset?`<label>Token de recuperación<input name="token" value="${esc(path()[1]||'')}" required autocomplete="off"></label>`:''}
+  <button class="button primary lime" type="submit">${isRegister?'Crear cuenta':forgot?'Solicitar recuperación':reset?'Guardar nueva contraseña':'Iniciar sesión'}</button></form><div class="mvp-actions">${isRegister||forgot||reset?'<a class="mvp-link" href="#/login">Volver a iniciar sesión</a>':'<a class="mvp-link" href="#/register">Crear cuenta</a><a class="mvp-link" href="#/forgot">Olvidé mi contraseña</a>'}</div>${forgot?'<details class="mvp-audit"><summary>Cómo funciona en desarrollo</summary><p>El operador local encuentra el token en <code>var/renta-clara/mail-development</code>. Nunca se publica en la app. <a class="mvp-link" href="#/reset">Ingresar token recibido</a></p></details>':''}</section></main>`;
+}
+
+function shell(content, section='cases'){
+  const nav = snap?.annual?[['mi-anio','Mi año','home'],['documentos','Soportes','file'],['revisar','Revisar banco','review']]:
+    snap?[['inicio','Resumen','home'],['revisar','Por revisar','review'],['documentos','Soportes','file'],['resumen','Resultado','result']]:[['cases','Mis casos','folder']];
+  const navURL = page => snap?href(page):'#/casos';
+  return `<div class="app-shell"><aside class="sidebar"><a class="brand" href="#/casos">${brandMark}<span>Renta Clara<small class="brand-caption">Tu renta, con contexto</small></span></a><div class="workspace-label">${snap?'Tu revisión':'Tu espacio'} <span>${esc(snap?.case.year??'Privado')}</span></div><nav class="nav-links" aria-label="Navegación principal">${nav.map(([key,name,art])=>`<a href="${navURL(key)}" class="${key===section?'active':''}" ${key===section?'aria-current="page"':''}>${pictogram(art)}${name}</a>`).join('')}</nav><div class="sidebar-bottom"><div class="human-mini">${pictogram('reviewer')}<div>Revisión humana<strong>No iniciada</strong></div></div><a class="mvp-link" href="#/casos">Cambiar de caso</a><br><a class="mvp-link" href="/demo/#/inicio" target="_blank" rel="noopener">Demo independiente ↗</a><div class="mvp-status">Desarrollo local · sin conexión DIAN</div></div></aside><div class="workspace"><header class="topbar"><a class="mobile-brand" href="#/casos">${brandMark}Renta Clara</a><span class="breadcrumb">Mi espacio <span>/</span> ${snap?esc(snap.case.year):'Mis casos'}</span><div class="topbar-right"><span class="session-email">${esc(session.user.email)}</span><button class="quiet-button" data-action="logout">Salir</button></div></header><main id="main-content" class="page">${content}</main></div><nav class="mobile-nav" aria-label="Navegación móvil">${nav.map(([key,name,art])=>`<a href="${navURL(key)}" class="${key===section?'active':''}" ${key===section?'aria-current="page"':''}>${compactNavIcon(art==='folder'?'home':art)}${name}</a>`).join('')}</nav></div>`;
+}
+
+function caseList(){
+  const owned=cases.filter(c=>c.role!=='reviewer'),shared=cases.filter(c=>c.role==='reviewer');
+  const rows=list=>list.map(c=>`<a href="#/caso/${c.id}/${caseHome(c)}"><div><strong>${esc(c.label)}</strong><small>Año ${esc(c.year)} · Identificación ${esc(c.identity)}</small><span class="mvp-role">${c.role==='reviewer'?'Acceso como persona revisora':'Titular del caso'}</span></div><span aria-hidden="true">→</span></a>`).join('');
+  return shell(`${heading('Tu espacio, organizado.','Un caso por persona y año. Tus casos y los que te comparten se mantienen separados.','folder')}<div class="mvp-grid"><section class="mvp-card"><h2>Mis casos</h2><p>Solo tú puedes preparar y administrar estos casos.</p><div class="mvp-case-list">${owned.length?rows(owned):'<p class="mvp-plain-summary">Todavía no tienes casos propios. Puedes crear el primero.</p>'}</div>${shared.length?`<h2 class="mvp-shared-heading">Compartidos conmigo</h2><p>Consulta las fuentes y registra una revisión, sin cambiar cifras ni documentos.</p><div class="mvp-case-list">${rows(shared)}</div>`:''}</section><section class="mvp-card"><h2>Crear un caso</h2><form class="mvp-form" data-form="case"><label>Nombre del caso (opcional)<input name="label" maxlength="100" placeholder="Mi revisión de 2025"></label><label>Identificación del titular<input name="identity" inputmode="numeric" pattern="[0-9.]{5,26}" required placeholder="Número completo, con o sin puntos"></label><label>Año gravable<input name="year" inputmode="numeric" pattern="20[0-9]{2}" required placeholder="2025"></label><label>Qué quieres hacer<select name="workflow"><option value="exogena">Entender mi año y preparar mi borrador</option><option value="draft">Anexo del borrador y certificado bancario</option></select></label><button class="button primary lime">Crear caso privado</button></form><details class="mvp-audit"><summary>Datos para una prueba con archivos sintéticos</summary><p>Identificación <strong>1000000001</strong>, año <strong>2025</strong>. Los archivos de muestra usan estos mismos datos.</p><div class="annual-secondary"><a class="mvp-link" href="/samples/exogena-mi-anio-sintetica.xlsx" download>Excel de ejemplo</a><a class="mvp-link" href="/samples/empleo-1-sintetico.pdf" download>Certificado 1</a><a class="mvp-link" href="/samples/empleo-2-sintetico.pdf" download>Certificado 2</a></div></details></section></div>`);
+}
+
+const caseHome=c=>c.role!=='reviewer'&&c.year==='2025'&&c.workflow==='exogena'?'mi-anio':'inicio';
+const annualStamp=annual=>JSON.stringify(annual?[annual.profile,annual.certificates.map(d=>[d.id,d.revision_id]),annual.tax_revision??0,annual.receipt?.id??null]:null);
+
+const annualDian='https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/';
+
+function annualIntake(){
+  const preview=snap.annual.intake;
+  if(preview?.state==='disponible'){
+    return `<p class="annual-evidence-label">Datos reportados por terceros · ${esc(snap.case.year)}</p>
+      ${preview.payroll.length?`<p>Encontramos pagos por salarios en estas filas del Excel. Confírmalos con los certificados de quienes te pagaron.</p>
+        <ul class="annual-reported">${preview.payroll.slice(0,6).map(group=>`<li><strong>${esc(group.name)}</strong>
+          <span>${group.rows.slice(0,4).map(row=>`${row.cents==null?'':money(row.cents)+' · '}Reporte!${esc(row.cell)}`).join(' · ')}</span></li>`).join('')}</ul>
+        ${preview.payroll.length>6?'<p>El Excel trae más reportantes. Puedes revisar el archivo completo en Soportes.</p>':''}`:
+        '<p>En este Excel no encontramos filas de salario que podamos identificar. Puedes contarnos de tus empleos y confirmarlos con los certificados.</p>'}
+      ${preview.additional.length?'<p class="mvp-notice">También aparecen otros conceptos que conviene revisar antes de calcular.</p>':''}
+      <a class="mvp-link" href="/api/exogena/${preview.report_id}/file" download>Descargar el Excel original</a>`;
+  }
+  return `${preview?.state==='incompatible'?'<p class="mvp-notice">El reporte guardado corresponde a otro titular o año. Carga el Excel de este caso.</p>':''}
+    <p>Si tienes el Excel de información exógena, súbelo para ver qué reportaron a tu nombre los bancos y las empresas.</p>
+    <form class="mvp-form annual-upload" data-form="annual-exogena">
+      <label>Excel de la DIAN<input type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+      <button type="submit" class="button primary lime">Revisar mi Excel</button>
+    </form>
+    <div class="annual-secondary"><a class="mvp-link" href="${href('mi-anio/perfil')}">Continuar sin el Excel</a>
+      <a class="mvp-link" href="${annualDian}preparese-para-la-declaracion/" target="_blank" rel="noopener noreferrer">Cómo conseguirlo</a></div>`;
+}
+
+function annualProfile(){
+  return `<form class="mvp-form annual-profile" data-form="annual-profile">
+    <fieldset><legend>¿Cuántas empresas te pagaron sueldo en ${esc(snap.case.year)}?</legend>
+      ${[['one','Una empresa'],['two','Dos empresas'],['other','Otra situación o aún no sé']].map(([value,label])=>
+        `<label class="checkbox-label"><input type="radio" name="employments" value="${value}" required ${snap.annual.profile===value?'checked':''}><span>${label}</span></label>`).join('')}
+    </fieldset><button class="button primary lime" type="submit">Guardar y seguir</button></form>`;
+}
+
+function annualUpload(kind){
+  return `<form class="mvp-form annual-upload" data-form="annual-upload" data-kind="${kind}">
+    <label>Selecciona el certificado en PDF<input type="file" name="file" accept=".pdf,application/pdf" required></label>
+    <button class="button primary lime" type="submit">Cargar certificado</button></form>`;
+}
+
+function annualFields(doc, editing, onlyTax){
+  const needsEntry=editing||onlyTax||doc.extracted.state!=='datos_extraidos';
+  const source=`<button class="mvp-link quiet-button" type="button" data-source="${doc.id}">Abrir certificado</button>`;
+  const fields=Object.entries(employmentLabels).map(([key,label])=>{
+    const original=doc.extracted.fields[key], current=doc.confirmed?.[key], optional=key in employmentTaxLabels;
+    const value=current?.entered??(optional&&!needsEntry&&original?.value==null?'':original?.raw??'');
+    const page=current?.page??original?.page??(doc.extracted.pages.length===1?1:'');
+    if(needsEntry&&(!onlyTax||optional)){
+      return `<div class="annual-field"><label>${label}<input name="${key}" value="${esc(value)}" inputmode="${optional||['wages','withholding'].includes(key)?'decimal':'numeric'}" maxlength="120" ${!optional||onlyTax?'required':''}></label>
+        <label>Página<input type="number" name="${key}_page" value="${page}" min="1" max="${doc.extracted.pages.length}" ${!optional||onlyTax?'required':''}></label></div>`;
+    }
+    const display=onlyTax||(optional&&!value)?'':`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`;
+    return `${display}<input type="hidden" name="${key}" value="${esc(value)}"><input type="hidden" name="${key}_page" value="${page}">`;
+  }).join('');
+  return `<p class="annual-filename">${esc(doc.name)} · ${doc.extracted.pages.length} pág.</p>${source}
+    <p>${needsEntry?'Escribe solo lo que puedas leer en el PDF. Si un dato falta, pide otra copia del certificado.':'Compara estos datos con el certificado. Al confirmarlos podremos usarlos en tu borrador.'}</p>
+    <form class="mvp-form" data-form="annual-fields" data-doc="${doc.id}" data-return="${onlyTax?'calculo':'mi-anio'}">
+      ${needsEntry?`<div class="annual-fields">${fields}</div><label>Motivo, si transcribes o corriges<input name="reason" minlength="5" maxlength="500"></label>`:
+        `<dl class="annual-values">${fields}</dl>`}
+      <button class="button primary lime" type="submit">Confirmar datos</button>
+    </form>${needsEntry?'':`<a class="mvp-link" href="${href('mi-anio/editar/'+doc.kind)}">Corregir un dato</a>`}
+    <a class="mvp-link annual-replace" href="${href('mi-anio/cambiar/'+doc.kind)}">Usar otro PDF</a>`;
+}
+
+function annualSources(key){
+  return snap.annual.certificates.filter(doc=>doc.confirmed?.[key]).map((doc,i)=>
+    `<button type="button" class="mvp-link quiet-button" data-source="${doc.id}" data-key="${key}" data-page="${doc.confirmed[key].page}" aria-label="${employmentLabels[key]}, empleo ${i+1}, página ${doc.confirmed[key].page}">Empleo ${i+1} · página ${doc.confirmed[key].page}</button>`).join('');
+}
+
+function annualResult(totals){
+  const lines=[['wages','Pagos por salarios','Se suman los pagos por salarios de tus certificados. Es un aporte a la casilla 32.'],
+    ['withholding','Retenciones de tus empleadores','Es lo que te descontaron a título de renta. Es un aporte a la casilla 132.']];
+  return `<div class="annual-result"><p>Estos son los datos laborales respaldados por tus certificados.</p>
+    ${lines.map(([key,label,why])=>`<div class="annual-result-line"><div><h3>${label}</h3><p>${why}</p></div>
+      <strong>${money(totals[key])}</strong><div class="annual-sources">${annualSources(key)}</div></div>`).join('')}
+    <p class="annual-scope">Ya puedes ver qué ingresos y retenciones respaldan tus certificados. Para estimar el impuesto también hacen falta datos de tu situación y tus bienes.</p>
+    <div class="annual-secondary">${action('Revisar si me toca declarar',href('mi-anio/calculo'),'primary lime')}
+      <a class="mvp-link" href="/api/cases/${snap.case.id}/annual-package" download>Descargar resumen laboral</a></div></div>`;
+}
+
+const taxGroups={
+  contexto:{
+    title:'Cuéntanos sobre tu situación', hint:'Si tienes dudas, elige «No sé». Te diremos qué revisar.',
+    fields:[
+      ['resident','¿Tu residencia fiscal en 2025 era Colombia?'],
+      ['iva','¿Eras responsable de IVA al 31 de diciembre?','Puedes revisar las responsabilidades que aparecen en tu RUT.'],
+      ['first','¿Esta sería tu primera declaración de renta?'],
+      ['other','¿Tuviste otras situaciones que debamos revisar?','Por ejemplo, cesantías, intereses del banco, otros ingresos, régimen SIMPLE, dependientes, deducciones, aportes voluntarios o descuentos.'],
+    ],
+  },
+  bienes:{
+    title:'Tus bienes y deudas al cierre del año',hint:'Usa los totales al 31 de diciembre de 2025. Escribe 0 si confirmaste que no había un valor, o deja el campo vacío si te falta el dato.',
+    fields:[
+      ['assets','Total de tus bienes y saldos en pesos','Incluye tus bienes y lo que tenías en tus cuentas, antes de descontar deudas.'],
+      ['debts','Total de tus deudas en pesos','Usa el saldo pendiente de tus obligaciones al cierre del año.'],
+    ],
+  },
+  movimientos:{
+    title:'Faltan algunos totales del año',hint:'Busca los totales de 2025 en tus extractos o certificados. Si te falta un dato, déjalo vacío y guarda lo que tengas.',
+    fields:[
+      ['card','Consumos con tarjeta de crédito en pesos'],
+      ['spend','Total de compras y consumos en pesos'],
+      ['deposits','Total de consignaciones, depósitos e inversiones financieras en pesos','Este total recoge movimientos del año. El saldo de cierre es un dato distinto.'],
+    ],
+  },
+};
+
+function annualTaxForm(group,tax){
+  const config=taxGroups[group], facts=tax.facts;
+  return `<p>${config.hint}</p><form class="mvp-form annual-tax-form" data-form="annual-tax" data-group="${group}">
+    ${config.fields.map(([key,label,hint])=>`<label>${label}${hint?`<small>${hint}</small>`:''}
+      ${group==='contexto'?`<select name="${key}" required>
+        <option value="">Elige una opción</option>${[['yes','Sí'],['no','No'],['unknown','No sé']].map(([value,name])=>
+          `<option value="${value}" ${facts[key]===value?'selected':''}>${name}</option>`).join('')}</select>`:
+        `<input name="${key}" inputmode="decimal" value="${facts[key]==null?'':esc(money(facts[key]).replace(/^\$ /,''))}" maxlength="32" placeholder="En pesos">`}</label>`).join('')}
+    <button class="button primary lime" type="submit">Guardar y seguir</button></form>`;
+}
+
+function annualTaxDownload(){
+  const hasCertificates=snap.annual.certificates.some(doc=>doc.confirmed);
+  return `<a class="button primary lime" href="/api/cases/${snap.case.id}/annual-package" download>Descargar resumen con soportes</a>
+    <p class="mvp-status">${hasCertificates?'Incluye el resumen y tus certificados laborales confirmados.':'Incluye el resumen de los datos identificados en el Excel.'} Tú decides con quién compartirlo.</p>`;
+}
+
+function annualReceipt(receipt, replacing){
+  if(receipt&&!replacing){
+    return `<p class="annual-evidence-label">PDF aportado por ti · Presentación sin comprobar</p>
+      <p>${esc(receipt.name)}</p>
+      <button class="button primary lime" type="button" data-source="${receipt.id}">Abrir PDF guardado</button>
+      <div class="annual-secondary">
+        <a class="mvp-link" href="${href('mi-anio/constancia/cambiar')}">Cambiar el PDF</a>
+        <button class="mvp-link quiet-button" type="button" data-action="delete" data-id="${receipt.id}">Retirar el PDF</button>
+      </div>`;
+  }
+  return `<p>Si ya presentaste la declaración, guarda aquí el PDF que obtuviste de la DIAN. Quedará en este caso para consultarlo más adelante.</p>
+    <form class="mvp-form annual-upload" data-form="annual-receipt">
+      <label>PDF de la constancia<input type="file" name="file" accept=".pdf,application/pdf" required></label>
+      <label class="checkbox-label"><input type="checkbox" name="receipt" required><span>Este PDF corresponde a mi declaración de 2025.</span></label>
+      <button type="submit" class="button primary lime">Guardar PDF</button>
+    </form>`;
+}
+
+function annualTaxResult(tax){
+  const status=tax.screening.status;
+  const names={a_favor:'Saldo estimado a favor',a_pagar:'Saldo estimado por pagar',sin_saldo:'Saldo estimado de cero'};
+  const reasons=status==='criterio_identificado'?tax.screening.criteria.filter(rule=>rule.met===true):[];
+  const estimate=tax.estimate;
+  const receipt=snap.annual.receipt;
+  return `<div class="annual-result">
+    <div class="annual-obligation"><h3>¿Me toca declarar?</h3>
+      <p>${status==='criterio_identificado'?'Identificamos un criterio de obligación con tus datos confirmados.':
+        status==='sin_criterio_identificado'?'Ninguno de los criterios revisados se cumple con los datos confirmados de este perfil.':
+        'Todavía faltan datos para revisar si te toca declarar.'}</p>
+      ${reasons.length?`<ul>${reasons.map(rule=>`<li>${esc(rule.label)}${rule.value!=null?` · <span class="annual-money">${money(rule.value)}</span> frente a un tope de <span class="annual-money">${money(rule.limit)}</span>`:''}</li>`).join('')}</ul>`:''}
+    </div>
+    ${estimate?`<section class="annual-estimate" aria-label="Estimación para una primera declaración con ingresos laborales">
+      <h3>${names[estimate.kind]}</h3><strong>${money(estimate.amount)}</strong>
+      <p>Antes de sanciones e intereses. ${receipt?'Guardaste un PDF de constancia. La presentación está sin comprobar.':'La declaración sigue sin presentar en Renta Clara.'}</p>
+    </section>
+    <div class="annual-final-action">${annualTaxDownload()}</div>
+    <p>De los ingresos restamos los aportes obligatorios y la parte exenta. La tarifa del año se aplica a esa base. Luego se tienen en cuenta las retenciones y el anticipo.</p>
+    <dl class="annual-values annual-tax-values">
+      ${[['32','Ingresos laborales brutos'],['33','Aportes obligatorios de salud y pensión'],['36','Parte exenta de tus ingresos'],['111','Base para calcular el impuesto'],['129','Impuesto estimado'],['132','Retenciones que ya te descontaron'],['133','Anticipo estimado del siguiente año']].map(([line,label])=>
+        `<div><dt>${label}</dt><dd>${money(estimate.lines[line])}</dd></div>`).join('')}</dl>
+      <p class="mvp-status">Los certificados respaldan los ingresos, aportes y retenciones. Los bienes y deudas los informaste tú.</p>
+      <div class="annual-sources">${annualSources('gross')}</div>`:
+      `${tax.reason?`<p class="mvp-notice">${esc(tax.reason)}</p>`:''}
+      <div class="annual-final-action">${annualTaxDownload()}</div>`}
+    <div class="annual-secondary">
+      <a class="mvp-link" href="${href('mi-anio/calculo/contexto')}">Revisar mis respuestas</a>
+      <a class="mvp-link" href="${annualDian}como-hacer-su-declaracion/" target="_blank" rel="noopener noreferrer">Cómo presentar en la DIAN</a>
+      <a class="mvp-link" href="${href('mi-anio/constancia')}">${receipt?'Ver mi constancia':'Guardar constancia'}</a>
+    </div></div>`;
+}
+
+function annualTaxTask(tax, certificates, requested){
+  const step=Object.hasOwn(taxGroups,requested)?requested:tax.step;
+  if(Object.hasOwn(taxGroups,step)){
+    const nextLinks=Object.keys(taxGroups).filter(group=>group!==step&&Object.hasOwn(tax.facts,taxGroups[group].fields[0][0]));
+    const names={contexto:'Mi situación',bienes:'Mis bienes y deudas',movimientos:'Mis movimientos'};
+    return [taxGroups[step].title,`${annualTaxForm(step,tax)}<div class="annual-secondary">
+      ${nextLinks.map(group=>`<a class="mvp-link" href="${href('mi-anio/calculo/'+group)}">${names[group]}</a>`).join('')}
+      <a class="mvp-link" href="/api/cases/${snap.case.id}/annual-package" download>Descargar el avance</a></div>`];
+  }
+  if(step==='certificados'){
+    const missing=certificates.filter(doc=>Object.keys(employmentTaxLabels).some(key=>!doc.confirmed?.[key]));
+    return ['Completa los datos de tus certificados',`<p>${esc(tax.reason)}</p>
+      <div class="annual-secondary">${(missing.length?missing:certificates).map(doc=>
+        `<a class="mvp-link" href="${href('mi-anio/aportes/'+doc.kind)}">${kinds[doc.kind]}</a>`).join('')}</div>`];
+  }
+  return [step==='resultado'?'Así se calculó tu resultado':step==='sin_criterio'?'Tu revisión de obligación':'Tu caso requiere revisar algo más',annualTaxResult(tax)];
+}
+
+function annualDocuments(){
+  if(!snap.annual)return '';
+  const receipt=`<a class="mvp-link" href="${href('mi-anio/constancia')}">${snap.annual.receipt?'Ver constancia guardada':'Guardar constancia de presentación'}</a>`;
+  if(!snap.annual.certificates.length)return receipt;
+  return `<section class="mvp-card annual-documents"><h2>Certificados de tus empleos</h2>
+    ${snap.annual.certificates.map(doc=>`<div class="mvp-source-line">
+      <div><strong>${esc(kinds[doc.kind])}</strong><span>${esc(doc.name)}</span></div>
+      <a class="mvp-link" href="${href('mi-anio/editar/'+doc.kind)}">Revisar datos</a></div>`).join('')}${receipt}
+  </section>`;
+}
+
+function annualPage(parts){
+  if(!snap.annual)return overview();
+  const {profile,certificates,totals,issue,intake,tax,tax_revision,receipt}=snap.annual;
+  const target={one:1,two:2}[profile];
+  const editProfile=parts[3]==='perfil';
+  const edit=parts[3]==='editar'?certificates.find(doc=>doc.kind===parts[4]):null;
+  const taxEdit=parts[3]==='aportes'?certificates.find(doc=>doc.kind===parts[4]&&doc.confirmed):null;
+  const replacement=parts[3]==='cambiar'?certificates.find(doc=>doc.kind===parts[4]):null;
+  const missing=target?employmentKinds.slice(0,target).find(kind=>!certificates.some(doc=>doc.kind===kind&&doc.confirmed)):null;
+  const slot=edit?.kind||taxEdit?.kind||missing;
+  const doc=edit||taxEdit||certificates.find(doc=>doc.kind===slot);
+  const receiptPage=parts[3]==='constancia';
+  const stage=receiptPage?2:!profile||profile==='other'||editProfile?0:totals&&!edit&&!taxEdit&&!replacement?2:1;
+  let title,task;
+  if(receiptPage){
+    title='Tu constancia';
+    task=annualReceipt(receipt,parts[4]==='cambiar');
+  }else if(editProfile){
+    title=profile?'Actualiza los datos de tu año':'Empecemos por tu trabajo';
+    task=annualProfile();
+  }else if(replacement){
+    title='Usa un certificado actualizado';
+    task=`<p>Cuando cargues otro PDF, el borrador quedará pendiente hasta que confirmes sus datos.</p>${annualUpload(replacement.kind)}
+      <button type="button" class="mvp-link quiet-button" data-action="delete" data-id="${replacement.id}">Retirar este certificado</button>`;
+  }else if(slot){
+    title=doc?'Revisa '+(slot===employmentKinds[0]?'el primer certificado':'el segundo certificado'):
+      'Sube '+(slot===employmentKinds[0]?'tu primer certificado':'el certificado de tu segundo empleo');
+    task=doc?annualFields(doc,Boolean(edit),Boolean(taxEdit)):`<p>Pide a tu empleador el certificado de ingresos y retenciones de ${esc(snap.case.year)}. También se llama Formulario 220.</p>${annualUpload(slot)}`;
+  }else if(totals&&tax&&(parts[3]==='calculo'||tax_revision>0)){
+    [title,task]=annualTaxTask(tax,certificates,parts[3]==='calculo'?parts[4]:null);
+  }else if(totals){
+    title='Tu borrador, explicado';
+    task=annualResult(totals);
+  }else if(issue){
+    title='Revisa los certificados';
+    task=`<p class="mvp-notice">${esc(issue)}</p>${certificates.map(item=>
+      `<a class="mvp-link" href="${href('mi-anio/editar/'+item.kind)}">${kinds[item.kind]}</a>`).join('')}`;
+  }else if(profile==='other'){
+    title='Reúne lo que ya tienes';
+    task=`<p>Tu caso puede necesitar otros certificados. Puedes llevar el avance a quien te ayude a preparar la declaración.</p>
+      ${intake?.state==='disponible'||certificates.some(doc=>doc.confirmed)?annualTaxDownload():
+        action('Ir a los soportes',href('documentos'),'primary lime')}
+      <div class="annual-secondary"><a class="mvp-link" href="${href('mi-anio/perfil')}">Cambiar mi respuesta sobre el trabajo</a></div>`;
+  }else if(!profile&&intake?.state!=='disponible'){
+    title='Empieza con el archivo de la DIAN';
+    task=annualIntake();
+  }else{
+    title='Empecemos por tu trabajo';
+    task=annualIntake()+annualProfile();
+  }
+  const bank=snap.exogena_comparison;
+  const bankVisible=bank.comparable||intake?.bank_rows>0||snap.documents.some(item=>item.kind==='bank');
+  const suggestion=tax?.estimate?'¿Cómo calcularon mi impuesto?':totals?'¿Me toca declarar?':profile?'¿Qué me falta?':'¿Qué es la Exógena?';
+  return `${heading('Así fue tu '+snap.case.year+'.','Reúne tus datos, entiende cada cifra y prepara tu borrador a tu ritmo.','home')}
+    <ol class="annual-steps" aria-label="Tu progreso">${['Tu año','Soportes','Resultado'].map((name,index)=>
+      `<li class="${index===stage?'annual-current':''}" ${index===stage?'aria-current="step"':''}><span aria-hidden="true">${index+1}</span>${name}</li>`).join('')}</ol>
+    <div class="annual-layout">
+      <section class="annual-task mvp-card"><h2 id="annual-task-title" tabindex="-1">${title}</h2>${task}
+        ${receiptPage?`<a class="mvp-link annual-profile-edit" href="${href('mi-anio')}">Volver a Mi año</a>`:
+          profile&&profile!=='other'&&!editProfile?`<a class="mvp-link annual-profile-edit" href="${href('mi-anio/perfil')}">Cambiar mi respuesta sobre el trabajo</a>`:''}
+      </section>
+      <aside class="annual-aside">
+        <section class="annual-guide"><div class="mvp-doc-header">${pictogram('review')}<h2>Pregunta sobre tu caso</h2></div>
+          <form class="mvp-form" data-form="guide-question">
+            <label>Tu pregunta<input name="question" placeholder="${suggestion}" minlength="3" maxlength="300" required></label>
+            <button type="submit" class="button secondary">Preguntar</button>
+            <div class="annual-answer" aria-live="polite"></div>
+          </form></section>
+        ${bankVisible?`<section class="annual-bank"><h2>Tu banco</h2><p>${bank.comparable?
+          (BigInt(bank.difference)?`Hay <strong>${money(bank.difference)}</strong> por aclarar entre el reporte y el certificado.`:'El reporte y el certificado muestran el mismo saldo.'):
+          'Puedes comparar el saldo que reportó tu banco con tu certificado bancario.'}</p>
+          <a class="mvp-link" href="${href(bank.comparable?'revisar':'documentos')}">${bank.comparable?'Ver cotejo bancario':'Ir a los soportes'}</a>
+        </section>`:''}
+      </aside>
+    </div>`;
+}
+
+function isExogenaCase(){return snap.case?.workflow==='exogena';}
+function activeComparison(){return isExogenaCase()?snap.exogena_comparison:snap.comparison;}
+function progress(){
+  const report=isExogenaCase()?snap.exogena_reports?.[0]:null;
+  const received=snap.documents.length+Number(Boolean(report));
+  const extracted=snap.documents.filter(d=>d.extracted.state==='datos_extraidos').length+Number(Boolean(report));
+  const confirmed=snap.documents.filter(d=>d.confirmed?.issuer_nit).length+Number(Boolean(report?.confirmation));
+  return {received,extracted,confirmed,crossed:activeComparison().comparable,prepared:snap.prepared};
+}
+function next(){
+  if(!isOwner())return ['Revisar el caso compartido',href('revisar'),'Consulta los soportes y el contexto del titular. Puedes registrar observaciones o pedir aclaraciones, sin cambiar los importes.'];
+  const p=progress();
+  if(p.received<2)return ['Añadir los soportes',href('documentos'),isExogenaCase()?'Carga el Excel de Exógena y el certificado de la cuenta que quieres cotejar.':'Reúne el anexo con saldo individual y el certificado de esa misma cuenta.'];
+  const unconfirmed=snap.documents.find(d=>!d.confirmed?.issuer_nit);
+  if(unconfirmed)return ['Confirmar los campos',href('campos/'+unconfirmed.id),'Contrasta los campos y el NIT de la entidad con sus páginas originales.'];
+  if(isExogenaCase()&&!snap.exogena_reports?.[0]?.confirmation)return ['Revisar la fila de Exógena',href('documentos'),'Identifica el saldo individual y confirma que corresponde a la misma cuenta.'];
+  if(snap.human_review==='requiere_aclaracion')return ['Responder con contexto',href('revisar'),'La persona revisora pidió una aclaración. Lee su pregunta y elige «Respuesta a una aclaración» para responderla.'];
+  if(snap.human_review==='aclaracion_respondida')return ['Ver respuesta y revisión',href('revisar'),'Tu respuesta quedó guardada. Falta una nueva revisión de la persona revisora.'];
+  if(snap.human_review==='revision_acotada_registrada')return ['Ver revisión y preguntas',href('resumen'),'Hay una revisión acotada de estos soportes y contexto. Revisa su alcance y las preguntas pendientes; la declaración no está aprobada ni presentada.'];
+  if(!p.crossed)return ['Revisar por qué no coinciden',href('revisar'),isExogenaCase()?esc(activeComparison().reason):'Revisa qué datos impiden comparar las fuentes.'];
+  return ['Continuar revisión',href('revisar'),p.prepared?'Revisa tu propuesta y las preguntas pendientes; falta la revisión de una persona experta.':'Inspecciona la diferencia y guarda contexto para la revisión profesional.'];
+}
+function stages(){const p=progress();return `<section class="mvp-stage-strip" aria-label="Estados de la evidencia">${[['file','Documento recibido',`${p.received} de 2 soportes`],['scan','Datos extraídos',`${p.extracted} de 2 · ${p.confirmed} confirmados por ${isOwner()?'ti':'el titular'}`],['compare',isExogenaCase()?'Exógena y certificado':'Borrador y certificado',p.crossed?'Comparación acotada':'Aún no comparables'],['reviewer','Revisión humana',humanLabel()]].map(([art,label,value])=>`<div>${pictogram(art)}<div><small>${label}</small><strong>${value}</strong></div></div>`).join('')}</section>`;}
+function overview(){
+  const [label,url,explanation]=next(),p=progress(),steps=p.received+p.confirmed+Number(p.crossed)+Number(p.prepared);
+  return `${heading('Tu renta, más clara.','Tus soportes, lo que falta confirmar y el siguiente paso.','home')}<section class="mvp-hero"><div><div class="mvp-top-label" style="color:#cfddd3">Caso privado · ${esc(snap.case.year)}</div><h2>Vamos paso a paso.</h2><p>${explanation}</p><div class="mvp-actions">${action(label,url)}</div><p class="mvp-status" style="color:#cfddd3;margin-top:20px">${steps} de 6 controles de preparación. No incluye aprobación profesional.</p></div><div class="mvp-hero-art">${pictogram('folder')}</div></section>${stages()}<div class="mvp-grid"><section class="mvp-card"><h2>Qué revisar ahora</h2><p>${p.crossed?intDifference():isExogenaCase()?esc(activeComparison().reason):'Falta evidencia confirmada y compatible para comparar el borrador con el certificado.'}</p><div class="mvp-actions">${action('Abrir el asunto',href('revisar'),'secondary')}</div><p class="mvp-status">Abrir un asunto no lo resuelve. Prepararlo no lo aprueba.</p></section><section class="mvp-card"><h2>Tus soportes</h2>${snap.documents.length?snap.documents.map(d=>docLine(d)).join(''):'<p>No has cargado documentos PDF en este caso.</p>'}${isExogenaCase()?'<p>Exógena: '+(snap.exogena_reports?.[0]?'v'+snap.exogena_reports[0].version:'pendiente de carga')+'</p>':''}<div class="mvp-actions"><a class="mvp-link" href="${href('documentos')}">Administrar soportes →</a></div></section></div><div class="mvp-notice"><strong>Alcance de este corte</strong>Un saldo individual de cuenta, en COP, a 31 de diciembre, titularidad 100 %. No calcula tu impuesto ni interpreta automáticamente un formulario DIAN 210.</div>`;
+}
+function docLine(doc){return `<div class="mvp-source-line"><div><strong>${kinds[doc.kind]}</strong><span>v${doc.version} · ${doc.extracted.pages.length} página(s) · ${doc.confirmed?'Campos confirmados por el titular':'Falta confirmar campos'}</span></div><button class="mvp-link quiet-button" data-source="${doc.id}">Ver fuente</button></div>`;}
+function exogenaUsage(row){
+  if(!row?.uso_sugerida||!row.fuente.uso_sugerida)return '';
+  return `<small>Uso informado en la declaración sugerida: ${esc(row.uso_sugerida)} · ${esc(row.fuente.hoja)}!${esc(row.fuente.uso_sugerida)}</small>`;
+}
+function exogenaCard(){
+  const reports=snap.exogena_reports||[], current=reports[0], confirmation=current?.confirmation;
+  const rows=current?.extracted.registros.filter(r=>r.detalle.trim().toLowerCase()==='saldo cuentas bancarias (titular principal)')||[];
+  const source=current?`<p><strong>${esc(current.name)} · versión ${current.version}</strong> · ${isOwner()?`<a class="mvp-link" href="/api/exogena/${current.id}/file" download>Descargar Excel original</a>`:"Excel completo disponible solo para el titular"}</p><small class="mvp-status">SHA-256: ${esc(current.sha)}. La lectura no verifica la autenticidad ni la corrección tributaria.</small>${current.extracted.anio!==snap.case.year?'<p class="mvp-error">El año no coincide con el caso.</p>':''}${current.extracted.titular_coincide!==true?'<p class="mvp-error">La identificación no coincide o no se pudo leer; no se puede confirmar la fila.</p>':''}<p>${confirmation?'Fila '+confirmation.row_number+' confirmada por el titular.':'Aún no hay una fila confirmada.'}</p><details class="mvp-audit"><summary>Versiones del reporte</summary>${reports.map(r=>`<p>v${r.version} · ${esc(r.name)} · ${isOwner()?`<a class="mvp-link" href="/api/exogena/${r.id}/file" download>Descargar original</a>`:"Solo fila confirmada"}</p>`).join('')}</details>`:'<p>Aún no has guardado un reporte.</p>';
+  const noBalance=isOwner()&&current&&current.extracted.anio===snap.case.year&&current.extracted.titular_coincide===true&&!rows.length?'<p class="mvp-notice">Este reporte no incluye filas con el concepto «Saldo cuentas bancarias (Titular Principal)». Para este cotejo necesitas un reporte que incluya esa fila.</p>':'';
+  const confirm=isOwner()&&current&&current.extracted.anio===snap.case.year&&current.extracted.titular_coincide===true&&rows.length?`<form class="mvp-form" data-form="exogena-confirm"><fieldset><legend>Selecciona un saldo individual para revisar</legend>${rows.map(r=>`<label class="checkbox-label"><input type="radio" name="row" value="${r.fuente.fila}" required ${confirmation?.row_number===r.fuente.fila?'checked':''}><span>${esc(r.detalle)} · ${esc(r.valor)} COP · ${esc(r.fuente.hoja)}!${esc(r.fuente.valor)}<br>${esc(r.reportante)}${r.reportante_nit?' · NIT '+esc(r.reportante_nit):' · NIT no disponible'} · ${esc(r.informacion_adicional)}${exogenaUsage(r)}</span></label>`).join('')}</fieldset><label class="checkbox-label"><input type="checkbox" name="ack" required><span>Revisé el Excel original y confirmo que esta fila corresponde a la cuenta individual, en COP, al 31 de diciembre del año del caso y de la cual soy titular al 100 %. Confirmar no verifica el reporte ni aprueba la declaración.</span></label><button class="button secondary">Confirmar fila revisada</button></form>`:'';
+  const upload=isOwner()?`<p>La consulta temporal no guarda datos. Si eliges guardar, se conserva el Excel en este servidor local y se crea una versión; las conclusiones anteriores pueden quedar desactualizadas.</p><form class="mvp-form" data-form="exogena"><label>Archivo XLSX de la DIAN<input type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label><div class="mvp-actions"><button class="button secondary" type="submit" name="mode" value="inspect">Explorar sin guardar</button><button class="button primary lime" type="submit" name="mode" value="save">Guardar reporte y versión</button></div></form><div id="exogena-results" aria-live="polite"></div>`:'';
+  return `<section class="mvp-card"><div class="mvp-doc-header">${pictogram('scan')}<h2>Información exógena</h2></div>${source}${isOwner()&&current&&!current.extracted.esquema?'<p class="mvp-notice">Este reporte se leyó con una versión anterior. Vuelve a cargar el Excel original para registrar el NIT del informante.</p>':''}${noBalance}${confirm}${upload}${isOwner()&&current?'<button class="mvp-link quiet-button" data-action="delete-exogena">Eliminar reporte y versiones</button>':''}</section>`;
+}
+function documents(){
+  if(!isOwner())return `${heading('Las fuentes del caso compartido.','Puedes inspeccionar las versiones actuales. Solo el titular puede consultar versiones anteriores, cargar, confirmar o eliminar documentos.','file')}<div class="mvp-grid">${snap.documents.map(d=>`<section class="mvp-card"><div class="mvp-doc-header">${pictogram(d.kind==='bank'?'bank':'file')}<h2>${kinds[d.kind]}</h2></div><p><strong>${esc(d.name)}</strong></p><p>${d.confirmed?'Campos confirmados por el titular, no verificados profesionalmente.':'El titular todavía no confirmó los campos.'}</p><div class="mvp-actions"><button class="button secondary" data-source="${d.id}">Inspeccionar PDF actual · v${d.version}</button></div><details class="mvp-audit"><summary>Versiones conservadas</summary>${snap.versions.filter(v=>v.kind===d.kind).map(v=>`<p>v${v.version} · ${esc(v.name)} <button class="mvp-link quiet-button" data-source="${v.id}">Ver fuente</button></p>`).join('')}</details></section>`).join('')||'<p>No se han recibido documentos en este caso.</p>'}</div>${exogenaCard()}`;
+  return `${heading('Cada cifra, con su soporte.',isExogenaCase()?'Aquí encuentras tus documentos y las fuentes para revisar el saldo del banco.':'Carga un PDF digital y confirma sus campos. Reemplazar conserva una versión; eliminar borra todas las versiones de ese tipo.','file')}${annualDocuments()}<div class="mvp-notice"><strong>Formatos admitidos</strong>PDF de hasta 10 MiB y 20 páginas. Anexo con un saldo individual o certificado de esa misma cuenta. El Formulario 210 completo y el patrimonio total no se interpretan automáticamente ni equivalen al saldo de una cuenta. Sin OCR: un escaneo requiere transcripción manual. PDF cifrado o con restricciones, acciones activas o adjuntos: no admitido.</div><div class="mvp-grid">${(isExogenaCase()?['bank']:['draft','bank']).map(kind=>{
+    const label=kinds[kind];
+    const doc=snap.documents.find(d=>d.kind===kind);
+    return `<section class="mvp-card"><div class="mvp-doc-header">${pictogram(kind==='bank'?'bank':'file')}<div><h2>${label}</h2><span class="mvp-status">${doc?'Documento recibido · v'+doc.version:'Aún no recibido'}</span></div></div>${doc?`<p><strong>${esc(doc.name)}</strong></p><p class="mvp-status">${doc.extracted.notice} ${doc.confirmed?'Campos confirmados por ti, no verificados profesionalmente.':''}</p><div class="mvp-actions"><button class="button secondary" data-source="${doc.id}">Inspeccionar PDF</button>${action(doc.confirmed?'Revisar confirmación':'Confirmar campos',href('campos/'+doc.id),'secondary')}</div>`:'<p>Este espacio no contiene el documento del demo.</p>'}<form class="mvp-form" data-form="upload" data-kind="${kind}" style="margin-top:24px"><label>${doc?'Reemplazar con un PDF nuevo':'Seleccionar PDF'}<input type="file" name="file" accept="application/pdf,.pdf" required></label><button class="button primary lime" type="submit">${doc?'Cargar nueva versión':'Cargar documento'}</button><small>El archivo permanece privado en este servidor local.</small></form>${doc?`<div class="mvp-actions"><button class="mvp-link quiet-button" data-action="delete" data-id="${doc.id}">Eliminar soporte y versiones</button></div><details class="mvp-audit"><summary>Versiones y trazabilidad</summary>${snap.versions.filter(v=>v.kind===kind).map(v=>`<p>v${v.version} · ${esc(v.name)} · <button class="mvp-link quiet-button" data-source="${v.id}">Ver esta versión</button><small style="display:block;overflow-wrap:anywhere">SHA-256: ${esc(v.sha)}</small></p>`).join('')}</details>`:''}</section>`;
+  }).join('')}</div>${exogenaCard()}${isExogenaCase()?'':`<details class="mvp-card"><summary style="cursor:pointer;min-height:44px">Probar con dos PDFs sintéticos</summary><p>No son documentos emitidos por un banco ni una declaración. Identificación 1000000001, año 2025, cuenta 8000003812.</p><div class="mvp-actions"><button class="button secondary" data-action="samples">Cargar ambos archivos de prueba</button><a class="mvp-link" href="/samples/draft.pdf" download>Descargar anexo</a><a class="mvp-link" href="/samples/bank.pdf" download>Descargar certificado</a></div><p class="mvp-status">Se cargan archivos PDF reales por el mismo proceso de carga, extracción y confirmación. No se rellenan campos en secreto. Si ya tienes archivos, no se reemplazan con estas muestras.</p></details>`}`;
+}
+function fieldsPage(id){
+  if(!isOwner())return `<h1>Solo el titular confirma los campos.</h1><p>Tu acceso permite inspeccionar fuentes y registrar observaciones, no cambiar cifras.</p>${action('Ver soportes',href('documentos'))}`;
+  const doc=snap.documents.find(d=>d.id===id);
+  if(!doc)return `<p class="mvp-error">Esta versión ya no es actual o no pertenece al caso.</p>${action('Ver soportes',href('documentos'))}`;
+  return `${heading('Primero, confirma la fuente.','Los campos extraídos no están verificados. Revisa el PDF, corrige lo necesario y conserva el motivo del cambio.','scan')}<section class="mvp-card"><div class="mvp-doc-header">${pictogram(doc.kind==='bank'?'bank':'file')}<div><h2>${kinds[doc.kind]} · v${doc.version}</h2><span class="mvp-status">${esc(doc.name)} · ${doc.extracted.pages.length} página(s)</span></div></div><div class="mvp-actions"><button class="button secondary" data-source="${doc.id}">Abrir documento completo</button></div>${doc.extracted.state==='requiere_transcripcion'?'<div class="mvp-notice" role="status"><strong>Lectura limitada: faltan campos legibles o inequívocos.</strong>Este corte no usa OCR ni infiere importes. Inspecciona el original; transcribe solo lo legible con página y motivo, o carga otra copia. Un dato no detectado no equivale a cero.</div>':''}<p class="mvp-notice">El original y cada confirmación se conservan. Si transcribes o corriges un campo, indica página y motivo. Solo tú confirmas esta lectura; no es una verificación profesional.</p><form class="mvp-form" data-form="fields" data-doc="${doc.id}"><div class="field-grid">${Object.entries(labels).map(([key,label])=>{
+    const original=doc.extracted.fields[key]??{raw:'',page:null,method:'no_detectado'}, confirmed=doc.confirmed?.[key], value=confirmed?.entered??original.raw, page=confirmed?.page??original.page??'';
+    return `<div class="field-box"><label>${label}<input name="${key}" value="${esc(value)}" ${key==='issuer_nit'?'':'required'} ${key==='balance'?'inputmode="decimal"':key==='identity'||key==='account'||key==='year'?'inputmode="numeric"':''} maxlength="120"></label><small>Original: ${original.raw?esc(original.raw):original.method==='ambiguo'?'Etiqueta ambigua; transcribe desde el PDF':'No detectado'}${original.page?' · p. '+original.page:''}</small><div class="field-page"><label>Página<input name="${key}_page" type="number" min="1" max="${doc.extracted.pages.length}" value="${page}" placeholder="Indica la página" ${key==='issuer_nit'?'':'required'}></label><button class="mvp-link quiet-button" type="button" data-source="${doc.id}" data-key="${key}" data-page="${page}">Inspeccionar fuente</button></div>${page?'':'<small>La página no se detectó: búscala en el documento e indícala.</small>'}<label class="reason-field">Motivo, si corriges o transcribes<input name="${key}_reason" value="${esc(confirmed?.reason??'')}" maxlength="500" placeholder="Ej.: leído de la página original"></label>${key==='issuer_nit'?'<small>Busca el NIT de la entidad de la cuenta. Si el PDF no lo indica, deja este campo vacío y solicita otro soporte. El cotejo quedará pendiente.</small>':key==='concept'?'<small>saldo_cuenta · patrimonio_total · otro. Solo saldo_cuenta permite esta comparación.</small>':key==='ownership'?'<small>100%, 50% o 25%. Titularidad parcial requiere otro alcance.</small>':key==='date'?'<small>Formato AAAA-MM-DD.</small>':key==='balance'?'<small>Formato colombiano: 42.850.000,00. Vacío no equivale a cero.</small>':''}</div>`;
+  }).join('')}</div><label class="checkbox-label"><input type="checkbox" name="ack" required><span>Contrasté estos campos con sus páginas originales. Entiendo que confirmar la lectura no verifica autenticidad ni corrección tributaria.</span></label><div class="mvp-actions"><button class="button primary lime">Guardar confirmación de campos</button><a class="mvp-link" href="${href('documentos')}">Volver a soportes</a></div></form>${doc.history.length?`<details class="mvp-audit"><summary>Historial de confirmaciones (${doc.history.length})</summary>${doc.history.map(r=>`<p>${new Date(r.created*1000).toLocaleString('es-CO')} · saldo ${money(r.fields.balance.value)} · p. ${r.fields.balance.page} · ${esc(r.fields.balance.reason||'Lectura confirmada sin cambio')}</p>`).join('')}</details>`:''}</section>`;
+}
+function intDifference(){
+  const c=activeComparison();
+  return BigInt(c.difference)===0n?'No hay diferencia en esta comparación acotada. Esto no confirma la declaración.':'Hace falta explicar '+money(c.difference)+' COP de diferencia.';
+}
+function comparison(){
+  const c=snap.comparison;
+  if(!c.comparable)return `<section class="mvp-comparison"><h2>Aún no se pueden comparar el borrador y el certificado.</h2><ul>${c.blockers.map(b=>`<li>${esc(b)}</li>`).join('')}</ul><div class="mvp-next"><strong>Siguiente paso</strong>${isOwner()?'Confirma las fuentes y revisa titular, año, cuenta, concepto y periodo. No cambies una cifra solo para hacerla coincidir.':'Inspecciona los soportes y pide al titular que aclare los campos faltantes o incompatibles. No puedes cambiar sus cifras.'}</div><div class="mvp-actions">${action('Revisar los soportes',href('documentos'))}</div></section>`;
+  const cue=!isOwner()?'Inspecciona las dos fuentes y el contexto del titular. Registra tu observación o solicita una aclaración.':BigInt(c.difference)?'Inspecciona ambos saldos y guarda qué podría explicar la diferencia. Si falta información, prepara una solicitud.':'Guarda el contexto para que una persona experta revise el alcance de esta comparación.';
+  return `<section class="mvp-comparison"><div class="mvp-top-label">Saldo de la misma cuenta · ${esc(c.account)} · COP</div><h2>Dos fuentes, una pregunta.</h2><div class="mvp-amount-grid">${[['draft',c.draft],['bank',c.bank]].map(([kind,value])=>{const doc=snap.documents.find(d=>d.kind===kind);return `<article class="mvp-amount"><span>${kinds[kind]}</span><strong>${money(value)}</strong><small>v${doc.version} · página ${doc.confirmed.balance.page} · confirmado por el titular</small><br><button class="mvp-link quiet-button" data-source="${doc.id}" data-key="balance" data-page="${doc.confirmed.balance.page}">Ver de dónde sale esta cifra ↗</button></article>`;}).join('')}</div><div class="mvp-difference"><span>${BigInt(c.difference)?'Valores distintos · no es un error confirmado':'Sin diferencia acotada · no es aprobación'}</span><strong>${money(c.difference)}</strong></div><div class="mvp-next"><strong>Siguiente paso</strong>${cue}</div><a class="mvp-link" href="${isOwner()?'#context-form':'#review-form'}">${isOwner()?'Añadir contexto ahora':'Registrar mi revisión'} ↓</a><details class="mvp-audit"><summary>Por qué estos importes sí son comparables</summary><p>Misma identificación y año del caso, cuenta completa idéntica, COP, cierre anual, titularidad 100 % y concepto individual saldo_cuenta. La diferencia usa centavos enteros, sin una fórmula tributaria ni IA.</p></details></section>`;
+}
+function exogenaComparisonCard(){
+  const c=snap.exogena_comparison;
+  const report=snap.exogena_reports?.[0];
+  const row=report?.extracted?.registros?.find(r=>r.fuente.fila===report.confirmation?.row_number);
+  const details=c.comparable?`
+    <p>Exógena: <strong>${money(c.exogena)}</strong>
+      ${isOwner()?`<a class="mvp-link" href="/api/exogena/${c.report_id}/file" download>${esc(c.sheet)}!${esc(c.cell)} · descargar Excel</a>`:`${esc(c.sheet)}!${esc(c.cell)} · fila compartida`}</p>
+    <p>Soporte bancario: <strong>${money(c.bank)}</strong>
+      <button class="mvp-link quiet-button" data-source="${c.bank_doc_id}" data-key="balance" data-page="${c.bank_page}">Ver página ${c.bank_page}</button></p>
+    <p>NIT de la entidad: ${esc(c.issuer_nit)} · ${esc(c.sheet)}!${esc(c.issuer_cell)}
+      <button class="mvp-link quiet-button" data-source="${c.bank_doc_id}" data-key="issuer_nit" data-page="${c.issuer_page}">Ver NIT en página ${c.issuer_page}</button></p>
+    <p>Diferencia aritmética: <strong>${money(c.difference)}</strong>. No se aplica una regla de redondeo; una diferencia no confirma un error.</p>
+  `:`<p>${esc(c.reason)}</p>${action('Revisar fuentes',href('documentos'),'secondary')}`;
+  return `<section class="mvp-card mvp-exogena-comparison"><h2>Exógena y soporte bancario</h2>
+    ${details}${exogenaUsage(row)}
+    <p class="mvp-status">Cotejo acotado, basado en confirmaciones del titular; no verifica autenticidad ni aprueba la declaración.</p>
+  </section>`;
+}
+function review(){
+  const exoView=isExogenaCase()||snap.exogena_reports?.length?exogenaComparisonCard():'';
+  const top=heading('Por revisar, con contexto.',isExogenaCase()?'Un saldo de cuenta entre la Exógena y el certificado bancario.':'Un saldo de cuenta entre anexo del borrador y certificado bancario.','review')+(isExogenaCase()?'':comparison())+exoView;
+  if(!isOwner())return top+`<section class="mvp-card"><h2>Contexto del titular</h2><ul class="mvp-context-list">${snap.notes.map(n=>`<li><strong>${contextKinds[n.kind]}</strong><span class="mvp-role">${n.outdated?'Evidencia anterior':n.superseded?'Sustituida por una propuesta posterior':'Evidencia actual'}</span><p>${esc(n.text)}</p></li>`).join('')||'<li>El titular aún no guardó contexto.</li>'}</ul></section>`+reviewerForm();
+  return `${top}<section class="mvp-card"><h2>Lo que quieres contarle a tu contador</h2>${activeComparison().comparable&&!snap.prepared&&snap.notes.some(n=>n.kind==='proposal'&&n.outdated)?'<button class="button secondary" type="button" data-action="revalidate-proposal">Revisar propuesta con la evidencia actual</button><p>Revisa la propuesta anterior más abajo y guarda una nueva; no se copiará ni aprobará automáticamente.</p>':''}<p>Una solicitud pide información; una nota añade contexto. Solo una propuesta guardada con las fuentes de este cotejo comparables cambia el estado a preparado. Si cambia la exógena o cualquier soporte, la propuesta anterior pierde vigencia: revísala y guarda una nueva propuesta con la evidencia actual. Ninguna se envía ni aprueba la declaración.</p><form class="mvp-form" id="context-form" data-form="context"><label>Qué vas a guardar<select name="kind" id="context-kind"><option value="note">Nota de contexto</option><option value="request">Solicitud de información — no enviada</option>${snap.active_clarifications?.length?'<option value="response">Respuesta a una aclaración</option>':''}<option value="proposal" ${!activeComparison().comparable?'disabled':''}>Propuesta para revisión profesional</option></select></label>${snap.active_clarifications?.length?`<label id="clarification-selector" hidden>Solicitud que vas a responder<select name="response_to">${snap.active_clarifications.map(r=>`<option value="${esc(r.id)}">${esc(r.text)}</option>`).join('')}</select></label>`:''}<p class="mvp-notice" id="context-explanation">Añade una explicación o pregunta. Una nota no cambia el progreso de preparación.</p><label>Contexto o pregunta<textarea name="text" minlength="5" maxlength="4000" required placeholder="¿Qué explica la diferencia? ¿Qué necesitas confirmar?"></textarea></label><button class="button primary lime" id="context-submit">Guardar nota de contexto</button></form><ul class="mvp-context-list">${snap.notes.map(n=>`<li><strong>${contextKinds[n.kind]}</strong><small> · ${new Date(n.created*1000).toLocaleString('es-CO')}${n.outdated?' · Evidencia anterior: revisar vigencia':n.superseded?' · Sustituida por una propuesta posterior':''}</small><p>${esc(n.text)}</p></li>`).join('')}</ul></section><div class="mvp-actions">${action('Ver resumen de preparación',href('resumen'),'secondary')}</div>`;
+}
+function summary(){
+  const c=snap.comparison;
+  return `${heading('Tu revisión, con contexto.','Preparación del titular, preguntas pendientes y registros de revisión, por separado.','result')}
+  <section class="mvp-readiness"><h2>${snap.prepared?'1 de 1 asunto preparado':'0 de 1 asunto preparado'}</h2><p>${snap.prepared?'El titular guardó una propuesta para la evidencia actual. Preparado no significa aprobado.':'No hay una propuesta vigente guardada por el titular.'}</p><p>Revisión humana: <strong>${humanLabel()}</strong>. Declaración no presentada.</p><div class="mvp-actions">${action(snap.prepared?'Revisar propuesta y contexto':next()[0],snap.prepared?href('revisar'):next()[1])}${isOwner()?'<a class="button secondary" href="#sharing">Gestionar acceso de revisión</a>':''}</div></section>
+  <div class="mvp-grid"><section class="mvp-card"><h2>Lo que sigue sin resolver</h2>${snap.unresolved?`<ul>${snap.unresolved.map(b=>`<li>${esc(b)}</li>`).join('')}</ul>`:c.comparable?`<p>${intDifference()}</p>`:`<ul>${c.blockers.map(b=>`<li>${esc(b)}</li>`).join('')}</ul>`}<p>Igualar saldos o registrar una revisión acotada no aprueba toda la declaración.</p></section>
+  <section class="mvp-card"><div class="mvp-doc-header">${pictogram('folder')}<h2>Informe preliminar</h2></div><p>Exporta fuentes, campos confirmados, contexto y registros de revisión con sus autores anonimizados y su vigencia. No es una declaración ni un cálculo legal del impuesto.</p><div class="mvp-actions"><a class="button secondary" href="/api/cases/${snap.case.id}/report" target="_blank" rel="noopener">Abrir informe</a><a class="button primary lime" href="/api/cases/${snap.case.id}/package" download>Descargar paquete ZIP</a></div><small class="mvp-status">El paquete incluye los PDF actuales completos, notas y textos de revisión, además de la fila de exógena confirmada. Estos contenidos pueden contener datos sensibles. El Excel completo y borradores de solicitud no se incluyen.</small></section></div>
+  <details class="mvp-card"><summary style="cursor:pointer;min-height:44px">Importes comparados (no es una estimación de impuesto)</summary>${isExogenaCase()?exogenaComparisonCard():comparison()}</details><details class="mvp-audit"><summary>Actividad guardada en el servidor</summary><ul>${snap.audit.map(a=>`<li>${esc(a.event.replaceAll('_',' '))} · ${new Date(a.created*1000).toLocaleString('es-CO')}</li>`).join('')}</ul></details><div class="mvp-notice"><strong>Desarrollo local, sin conexión DIAN</strong>La revisión compartida usa otra cuenta local; no verifica su condición profesional. Este cotejo usa los valores confirmados. La guía de «Mi año» responde preguntas cuando está disponible.</div>`;
+}
+
+function reviewSource(s){
+  if(s.kind==='exogena')return `<div class="mvp-source-line"><div><strong>Información exógena · v${s.version}</strong><span>${s.balance!==null&&s.balance!==undefined?`Saldo ${money(s.balance)} · celda ${esc(s.cell)}`:'Sin saldo comparable al registrar'}</span></div>${isOwner()&&(snap.exogena_reports||[]).some(r=>r.id===s.id)?`<a class="mvp-link" href="/api/exogena/${s.id}/file" download>Descargar original revisado</a>`:'<small>Excel completo disponible solo para el titular</small>'}</div>`;
+  return `<div class="mvp-source-line"><div><strong>${esc(kinds[s.kind])} · v${s.version}</strong><span>${!isOwner()&&!snap.versions.some(d=>d.id===s.id)?'Datos de versión anterior no compartidos':s.fields?.balance?`Saldo ${money(s.fields.balance.value)} COP · página ${s.fields.balance.page} · confirmación ${s.revision_id}`:'Sin campos confirmados al registrar'}</span></div>${snap.versions.some(d=>d.id===s.id)?`<button class="mvp-link quiet-button" data-source="${s.id}" data-page="${s.fields?.balance?.page??1}">Abrir original revisado</button>`:`<small>${isOwner()?'Original eliminado por el titular':'Original anterior no disponible para esta cuenta'}</small>`}</div>`;
+}
+function reviewHistory(){
+  const events=snap.reviews??[];
+  return `<section class="mvp-card mvp-review-history"><div class="mvp-doc-header">${pictogram('reviewer')}<div><h2>Revisión con trazabilidad</h2><span class="mvp-status">${humanLabel()} · declaración no presentada</span></div></div><p>Son registros de otra cuenta local, no una aprobación tributaria. La condición profesional no se verifica en este entorno.</p>${events.length?`<ol class="mvp-context-list">${events.map(r=>`<li class="${(r.outdated&&!r.response_received&&!r.response_pending)||r.access_revoked||r.superseded?'mvp-record-outdated':''}"><strong>${reviewKinds[r.kind]}</strong><small>${esc(r.author_email)} · ${new Date(r.created*1000).toLocaleString('es-CO')}</small><span class="mvp-role">${r.access_revoked?'Acceso revocado · registro histórico':r.superseded?'Sustituido por un registro posterior':r.response_pending?'Solicitud pendiente de respuesta':r.response_received?'Aclaración respondida · pendiente de nueva revisión':r.outdated?'Evidencia o contexto anterior':'Evidencia y contexto actuales'}</span><p>${esc(r.text)}</p><details class="mvp-audit"><summary>Fuentes y versión revisadas</summary>${r.sources.map(reviewSource).join('')}<small class="mvp-fingerprint">Evidencia: ${esc(r.revision)}<br>Contexto: ${esc(r.review_revision)}</small></details></li>`).join('')}</ol>`:'<p>Todavía no hay observaciones de otra cuenta revisora.</p>'}</section>`;
+}
+function reviewerForm(){
+  return `<section class="mvp-card"><h2>Tu revisión, con alcance claro.</h2><p>Revisa las fuentes y el contexto del titular. Puedes pedir una aclaración sin cerrar la revisión; una revisión acotada no aprueba la declaración.</p><form class="mvp-form" id="review-form" data-form="review-event"><label>Qué vas a registrar<select name="kind" id="review-kind"><option value="comment">Observación</option><option value="request">Solicitar aclaración al titular</option>${snap.my_answered_clarifications?.length?'<option value="followup">Cerrar seguimiento de mi aclaración</option>':''}<option value="conclusion" ${!activeComparison().comparable?'disabled':''}>Registrar revisión acotada</option></select></label>${snap.my_answered_clarifications?.length?`<label id="followup-selector" hidden>Aclaración que vas a cerrar<select name="request_id">${snap.my_answered_clarifications.map(r=>`<option value="${esc(r.id)}">${esc(r.text)}</option>`).join('')}</select></label>`:''}<p class="mvp-notice" id="review-explanation">Una observación no completa la revisión ni modifica los importes.</p><label>Observación, pregunta o alcance revisado<textarea name="text" minlength="5" maxlength="4000" required placeholder="Qué observaste, qué falta aclarar y qué fuentes revisaste."></textarea></label><label class="checkbox-label" id="review-scope" hidden><input type="checkbox" name="ack_scope"><span>Revisé las fuentes y el contexto de este saldo individual. Este registro no acredita autenticidad, aprobación tributaria ni presentación de la declaración.</span></label><button class="button primary lime" id="review-submit">Guardar observación</button></form></section>`;
+}
+function sharing(){
+  if(!isOwner())return '';
+  const grants=snap.access??[];
+  return `<section class="mvp-card mvp-sharing"><div class="mvp-doc-header">${pictogram('reviewer')}<h2>Compartir para una revisión</h2></div><p>Esta cuenta podrá leer y descargar los PDF actuales completos, consultar el contexto y el texto de las revisiones, y registrar su revisión. De la exógena verá solo la fila confirmada; no tendrá acceso al Excel completo. No verá borradores de solicitudes ni podrá modificar cifras o compartir el caso.</p><div class="mvp-notice"><strong>Solo cuentas de este servidor</strong>No se envía correo ni hay enlace público. Puedes revocar el acceso; los archivos que ya se hayan descargado no se pueden recuperar. Usa únicamente datos sintéticos en este entorno.</div><form class="mvp-form" data-form="share"><label>Correo de la cuenta revisora<input name="email" type="email" required autocomplete="off" maxlength="200" placeholder="cuenta-revisora@ejemplo.test"></label><label class="checkbox-label"><input type="checkbox" name="ack_access" required><span>Quiero dar acceso a esta cuenta y entiendo qué podrá consultar y descargar.</span></label><button class="button primary lime">Dar acceso al caso</button></form>${grants.length?`<ul class="mvp-context-list">${grants.map(g=>`<li><strong>${esc(g.email)}</strong><span class="mvp-role">${g.revoked!==null?'Acceso revocado':'Acceso activo · persona revisora'}</span>${g.revoked===null?`<button class="mvp-link quiet-button" data-action="revoke-access" data-id="${g.id}" data-email="${esc(g.email)}">Revocar acceso</button>`:''}</li>`).join('')}</ul>`:''}</section>`;
+}
+
+function eraseCaseForm(){
+  return `<details class="mvp-card">
+    <summary>Eliminar este caso</summary>
+    <p>Se eliminan sus soportes, versiones, notas y accesos de este servidor. Las copias y archivos ya descargados se administran por separado.</p>
+    <form class="mvp-form" data-form="erase-case">
+      <label>Escribe ELIMINAR para confirmar<input name="confirmation" required pattern="ELIMINAR" autocomplete="off"></label>
+      <button class="button secondary" type="submit">Eliminar caso definitivamente</button>
+    </form>
+  </details>`;
+}
+
+async function render(focus=true){
+  const current=++renderId;
+  try{
+    const parts=path();
+    if(!session.user){app.innerHTML=auth();renderedRoute=location.hash;if(focus){const title=document.querySelector('.mvp-card h2');title.setAttribute('tabindex','-1');title.focus();}return;}
+    if(parts[0]!=='caso'){
+      cases=(await api('/api/cases')).cases;
+      if(current!==renderId)return;
+      snap=null;app.innerHTML=caseList();
+    }else{
+      const data=await api('/api/cases/'+parts[1]);
+      if(current!==renderId)return;
+      snap=data;const view=parts[2]||'inicio';
+      const content={inicio:overview,'mi-anio':()=>annualPage(parts),revisar:review,documentos:documents,resumen:summary,campos:()=>fieldsPage(parts[3])}[view]||overview;
+      const owner=isOwner();
+      let html=content();
+      if(view==='revisar')html+=reviewHistory();
+      if(view==='resumen')html+=reviewHistory()+sharing()+(owner?eraseCaseForm():'');
+      app.innerHTML=shell(html,view==='campos'?'documentos':view);
+      app.querySelectorAll('.human-mini strong').forEach(e=>e.textContent=humanLabel());
+      if(!owner){
+        const notice=document.createElement('div');notice.className='mvp-notice mvp-access-banner';notice.innerHTML='<strong>Estás revisando un caso compartido.</strong>Puedes consultar y registrar observaciones. Solo el titular cambia documentos, cifras y preparación.';app.querySelector('main').prepend(notice);
+      }
+    }
+    renderedRoute=location.hash;
+    if(focus){window.scrollTo(0,0);document.querySelector('h1')?.focus({preventScroll:true});}
+  }catch(error){if(dialog.open)dialog.close();dialog.innerHTML='';snap=null;app.innerHTML=shell(`<h1>No pudimos abrir este espacio.</h1><p class="mvp-error" role="alert">${esc(error.message)}</p><a class="mvp-link" href="#/casos">Volver a mis casos</a>`);}
+}
+
+async function uploadFile(kind,file,caseId,form,details={}){
+  if(!file || file.size>10*1024*1024 || !file.name.toLowerCase().endsWith('.pdf'))throw new Error('Selecciona un PDF de hasta 10 MiB.');
+  const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(new Error('No pudimos leer el archivo.'));reader.readAsDataURL(file);});
+  const payload={kind,name:file.name,base64,...details},url='/api/cases/'+caseId+'/upload';
+  return form?submitOnce(form,url,payload):api(url,payload);
+}
+
+async function advanceAnnual(form,page='mi-anio'){
+  form.dataset.dirty='no';
+  form.dataset.pending='no';
+  authChannel?.postMessage('evidence');
+  if(location.hash!==href(page))location.hash=href(page);
+  else{
+    await render(false);
+    document.querySelector('#annual-task-title')?.focus();
+  }
+}
+
+app.addEventListener('submit',async event=>{
+  const form=event.target;if(!form.matches('[data-form]'))return;
+  if(form.dataset.pending==='yes'){event.preventDefault();return;}
+  const caseId=snap?.case.id, evidenceRevision=snap?.revision,reviewRevision=snap?.review_revision,grantId=snap?.grant_id;
+  event.preventDefault();const type=form.dataset.form,button=event.submitter||form.querySelector('button[type=submit]')||form.querySelector('button:not([type=button])'),old=button.textContent;
+  button.disabled=true;button.textContent=['upload','annual-upload'].includes(type)?'Leyendo el PDF…':
+    type==='annual-exogena'?'Leyendo el Excel…':type==='guide-question'?'Buscando la respuesta…':'Guardando…';
+  form.dataset.pending='yes';
+  try{
+    const values=new FormData(form);
+    form.querySelector('.mvp-error')?.remove();
+    if(type==='register'||type==='login'){
+      session=await api('/api/auth/'+type,{email:values.get('email'),password:values.get('password')});form.dataset.dirty='no';authChannel?.postMessage('changed');location.hash='/casos';await render();
+    }else if(type==='forgot'){
+      const result=await api('/api/auth/forgot',{email:values.get('email')});toast(result.message);
+    }else if(type==='reset'){
+      await api('/api/auth/reset',{token:values.get('token'),password:values.get('password')});form.dataset.dirty='no';session={user:null,csrf:null};authChannel?.postMessage('changed');location.hash='/login';toast('Contraseña actualizada. Inicia sesión de nuevo.');
+    }else if(type==='case'){
+      const data=Object.fromEntries(values);
+      data.label=data.label.trim()||'Mi renta '+data.year;
+      const result=await submitOnce(form,'/api/cases',data);form.dataset.dirty='no';location.hash='/caso/'+result.id+'/'+caseHome(data);
+    }else if(type==='annual-profile'){
+      await submitOnce(form,'/api/cases/'+caseId+'/annual-profile',{employments:values.get('employments')});
+      await advanceAnnual(form);
+    }else if(type==='annual-tax'){
+      await submitOnce(form,'/api/cases/'+caseId+'/annual-answers',{
+        group:form.dataset.group,answers:Object.fromEntries(values),revision:snap.annual.tax_revision,
+      });
+      await advanceAnnual(form,'mi-anio/calculo');
+      toast('Guardamos tus respuestas.');
+    }else if(type==='annual-receipt'){
+      await uploadFile(receiptKind,values.get('file'),caseId,form,{ack_receipt:values.get('receipt')==='on'});
+      await advanceAnnual(form,'mi-anio/constancia');
+    }else if(type==='annual-upload'){
+      await uploadFile(form.dataset.kind,values.get('file'),caseId,form);
+      await advanceAnnual(form);
+    }else if(type==='annual-fields'){
+      const doc=snap.annual.certificates.find(d=>d.id===form.dataset.doc);
+      const fields=Object.fromEntries(Object.keys(employmentLabels).map(key=>[key,{
+        value:values.get(key),page:values.get(key+'_page'),reason:values.get('reason')||'',
+      }]));
+      await submitOnce(form,'/api/documents/'+doc.id+'/confirm',{fields,expected_revision:doc.revision_id});
+      await advanceAnnual(form,form.dataset.return==='calculo'?'mi-anio/calculo':'mi-anio');
+    }else if(type==='guide-question'){
+      const output=form.querySelector('.annual-answer');
+      output.hidden=false;
+      output.textContent='Estoy revisando los datos de este caso.';
+      const result=await api('/api/cases/'+caseId+'/guide-question',{question:values.get('question')});
+      if(!form.isConnected)return;
+      if(JSON.stringify(result.evidence)!==annualStamp(snap.annual)||result.revision!==snap.revision){
+        await render(false);
+        toast('Tus soportes cambiaron. Vuelve a hacer la pregunta con los datos actualizados.');
+        return;
+      }
+      output.innerHTML=`<small>${result.local_ai?'Tema interpretado con IA local':'Guía del caso'}</small>
+        <p>${esc(result.text)}</p>${result.amount!=null?`<strong>${money(result.amount)}</strong>`:''}
+        <div class="annual-sources">${(result.sources||[]).map((source,i)=>
+          `<button type="button" class="mvp-link quiet-button" data-source="${source.id}" data-key="${source.key}" data-page="${source.page}">${esc(source.label||'Empleo '+(i+1))} · página ${source.page}</button>`).join('')}
+          ${result.spreadsheet?`<a class="mvp-link" href="/api/exogena/${result.spreadsheet.id}/file" download>${esc(result.spreadsheet.cell)} · Excel</a>`:''}</div>
+        ${result.action==='assessment'&&location.hash!==href('mi-anio/calculo')?`<a class="mvp-link" href="${href('mi-anio/calculo')}">Ver qué sigue</a>`:''}
+        ${result.reference?`<a class="mvp-link" href="${esc(result.reference)}" target="_blank" rel="noopener noreferrer">Ver referencia de la DIAN</a>`:''}`;
+    }else if(type==='upload'){
+      const result=await uploadFile(form.dataset.kind,values.get('file'),caseId,form);form.dataset.dirty='no';toast(result.duplicate?'Ese archivo ya era la versión actual.':'Documento recibido. Ahora confirma los campos.');location.hash='/caso/'+caseId+'/campos/'+result.id;authChannel?.postMessage('evidence');await render();
+    }else if(type==='exogena'||type==='annual-exogena'){
+      const guided=type==='annual-exogena';
+      const file=values.get('file');
+      if(!file || file.size>10*1024*1024 || !file.name.toLowerCase().endsWith('.xlsx'))throw new Error('Selecciona un XLSX de hasta 10 MiB.');
+      const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(new Error('No pudimos leer el archivo.'));reader.readAsDataURL(file);});
+      const save=guided||button.value==='save';
+      const payload={name:file.name,base64,save,expected_report_id:snap.exogena_reports?.[0]?.id??null,...(guided?{match_case:true}:{})};
+      const result=await (save?submitOnce(form,'/api/cases/'+caseId+'/exogena',payload):api('/api/cases/'+caseId+'/exogena',payload));
+      if(guided){await advanceAnnual(form);return;}
+      if(save){form.dataset.dirty='no';authChannel?.postMessage('evidence');await render(false);toast(result.duplicate?'Ese reporte ya era la versión actual.':'Reporte guardado. Revisa y confirma la fila.');return;}
+      const output=document.querySelector('#exogena-results');
+      if(!output || snap?.case.id!==caseId)return;
+      output.innerHTML=`<h3>Reporte ${esc(result.anio)} · ${result.registros.length} registros</h3>${result.anio!==snap.case.year?'<p class="mvp-error" role="alert">El año del reporte no coincide con el del caso. No uses estas cifras como evidencia del caso.</p>':''}${result.titular_coincide===false?'<p class="mvp-error" role="alert">La identificación del reporte no coincide con la del caso. No uses estas cifras como evidencia del caso.</p>':result.titular_coincide===null?'<p class="mvp-notice">No se pudo contrastar la identificación del titular. Revísala en el Excel original.</p>':''}<p>Consulta temporal. Los importes no están confirmados ni se guardaron. El archivo sigue seleccionado si deseas guardarlo.</p><ul class="mvp-context-list">${result.registros.map(r=>`<li><strong>${esc(r.detalle)}</strong><p>${esc(r.valor)} COP · ${esc(r.fuente.hoja)}!${esc(r.fuente.valor)}</p><small>${r.reportante?'Reportante: '+esc(r.reportante)+'. ':'Reportante no indicado. '}${esc(r.informacion_adicional)}</small>${exogenaUsage(r)}</li>`).join('')}</ul>`;
+      form.dataset.dirty='no';
+    }else if(type==='erase-case'){
+      const result=await api('/api/cases/'+caseId+'/erase',{confirm:values.get('confirmation')});
+      form.dataset.dirty='no';
+      clearPrivateView();
+      authChannel?.postMessage('access');
+      location.hash='/casos';
+      await render();
+      toast(result.cleanup_pending?'Caso eliminado. Quedan archivos por retirar al reiniciar el servidor.':'Caso eliminado de este servidor.');
+    }else if(type==='exogena-confirm'){
+      const report=snap.exogena_reports?.[0];
+      await submitOnce(form,'/api/cases/'+caseId+'/exogena-confirm',{report_id:report.id,row_number:Number(values.get('row')),expected_confirmation:report.confirmation?.id??0,ack:values.get('ack')==='on'});
+      form.dataset.dirty='no';authChannel?.postMessage('evidence');await render(false);toast('Fila confirmada por ti. No es una revisión tributaria.');
+    }else if(type==='fields'){
+      const fields=Object.fromEntries(Object.keys(labels).map(key=>[key,{value:values.get(key),page:values.get(key+'_page'),reason:values.get(key+'_reason')}]));
+      const doc=snap.documents.find(d=>d.id===form.dataset.doc);
+      await submitOnce(form,'/api/documents/'+form.dataset.doc+'/confirm',{fields,expected_revision:doc.revision_id});form.dataset.dirty='no';toast('Lectura confirmada por ti. Sin verificación profesional.');location.hash='/caso/'+caseId+'/revisar';authChannel?.postMessage('evidence');await render();
+    }else if(type==='context'){
+      await submitOnce(form,'/api/cases/'+caseId+'/notes',{kind:values.get('kind'),text:values.get('text'),revision:evidenceRevision,review_revision:reviewRevision,response_to:values.get('response_to')});form.dataset.dirty='no';toast(values.get('kind')==='proposal'?'Propuesta guardada. Preparado no significa aprobado.':'Contexto guardado en el servidor.');authChannel?.postMessage('evidence');await render(false);
+    }else if(type==='share'){
+      const result=await submitOnce(form,'/api/cases/'+caseId+'/access',{email:values.get('email'),ack_access:values.get('ack_access')==='on'});form.dataset.dirty='no';toast(result.already_shared?'Esta cuenta ya tenía acceso al caso.':'Acceso otorgado a esa cuenta local. No se envió ningún correo.');authChannel?.postMessage('access');await render(false);
+    }else if(type==='review-event'){
+      await submitOnce(form,'/api/cases/'+caseId+'/reviews',{kind:values.get('kind'),text:values.get('text'),ack_scope:values.get('ack_scope')==='on',review_revision:reviewRevision,grant_id:grantId,request_id:values.get('request_id')});form.dataset.dirty='no';toast(values.get('kind')==='conclusion'?'Revisión acotada registrada. La declaración no está aprobada ni presentada.':'Registro guardado para el titular. No se envió ningún correo.');authChannel?.postMessage('review');await render(false);
+    }
+  }catch(error){
+    if(error.status===404&&type==='review-event'){clearPrivateView();await render(false);toast('El caso ya no está disponible. No se guardó la revisión; el acceso pudo haberse revocado.');}
+    else formError(form,error);
+  }finally{form.dataset.pending='no';if(button.isConnected){button.disabled=false;button.textContent=old;}}
+});
+app.addEventListener('input',event=>{const form=event.target.closest('form');if(form&&form.dataset.form!=='guide-question')form.dataset.dirty='yes';});
+app.addEventListener('change',event=>{
+  const form=event.target.closest('form');if(form&&form.dataset.form!=='guide-question')form.dataset.dirty='yes';
+  if(event.target.matches('input[name$="_page"]')){
+    const source=event.target.closest('.field-box')?.querySelector('[data-source]');
+    if(source)source.dataset.page=event.target.value;
+  }
+  if(event.target.id==='context-kind'){
+    const kind=event.target.value;
+    const clarification=document.querySelector('#clarification-selector');if(clarification)clarification.hidden=kind!=='response';
+    document.querySelector('#context-explanation').textContent={note:'Una nota añade contexto. No cambia el progreso de preparación.',request:'Una solicitud pide información. Se guarda como borrador; no se envía y no cambia el progreso.',proposal:'Una propuesta con evidencia actual cambia el asunto a preparado. No constituye aprobación ni revisión profesional.',response:'La respuesta queda vinculada a la solicitud y requiere una nueva revisión.'}[kind];
+    document.querySelector('#context-submit').textContent={note:'Guardar nota de contexto',request:'Guardar borrador de solicitud',proposal:'Guardar propuesta y marcar preparado',response:'Guardar respuesta a la aclaración'}[kind];
+  }
+  if(event.target.id==='review-kind'){
+    const kind=event.target.value,conclusion=kind==='conclusion',scope=document.querySelector('#review-scope');
+    scope.hidden=!conclusion;scope.querySelector('input').required=conclusion;const followup=document.querySelector('#followup-selector');if(followup)followup.hidden=kind!=='followup';
+    document.querySelector('#review-explanation').textContent={comment:'Una observación no completa la revisión ni modifica los importes.',request:'El titular verá tu pregunta en el caso. No se envía correo; el estado será requiere aclaración.',followup:'Cierra solo el seguimiento de tu aclaración respondida. No valida cifras ni aprueba la declaración.',conclusion:'Registra únicamente el alcance de los soportes y contexto revisados. Cambios posteriores dejarán este registro como anterior. No aprueba toda la declaración.'}[kind];
+    document.querySelector('#review-submit').textContent={comment:'Guardar observación',request:'Guardar solicitud de aclaración',followup:'Cerrar seguimiento de la aclaración',conclusion:'Guardar revisión acotada'}[kind];
+  }
+});
+app.addEventListener('click',async event=>{
+  const sharingLink=event.target.closest('a[href="#sharing"]');
+  if(sharingLink){event.preventDefault();const target=document.querySelector('.mvp-sharing');target?.scrollIntoView({block:'start',behavior:'instant'});target?.querySelector('input')?.focus();return;}
+  const contextLink=event.target.closest('a[href="#context-form"],a[href="#review-form"]');
+  if(contextLink){
+    event.preventDefault();
+    const form=document.querySelector(isOwner()?'#context-form':'#review-form');
+    if(!form){location.hash=href('revisar');return;}
+    form.scrollIntoView({block:'start',behavior:'instant'});
+    form.querySelector('textarea').focus();
+    return;
+  }
+  const routeLink=event.target.closest('a[href^="#/"]');
+  if(routeLink&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
+    event.preventDefault();
+    if(routeLink.getAttribute('href')===location.hash)return;
+    if(app.querySelector('form[data-pending="yes"]:not([data-form="guide-question"])'))return toast('Espera a que termine el envío antes de cambiar de vista.');
+    if(dirtyForm())return askNavigation(routeLink.getAttribute('href'),routeLink);
+    location.hash=routeLink.getAttribute('href');
+    return;
+  }
+  const source=event.target.closest('[data-source]');
+  if(source){openSource(source.dataset.source,Number(source.dataset.page)||1,source.dataset.key,source);return;}
+  const button=event.target.closest('[data-action]');if(!button)return;
+  try{
+    const action=button.dataset.action;
+    if(action==='revalidate-proposal'){const select=document.querySelector('#context-kind'), field=document.querySelector('#context-form textarea');if(select&&field){select.value='proposal';select.dispatchEvent(new Event('change',{bubbles:true}));field.focus();field.scrollIntoView({block:'center'});}return;}
+    if(action==='refresh-evidence'){
+      if(dirtyForm()){
+        dialog.innerHTML='<h2 id="source-title">¿Actualizar la evidencia?</h2><p>Lo guardado en el servidor se conserva. Los cambios sin guardar de esta vista se descartarán; cópialos si quieres conservarlos.</p><div class="mvp-actions"><button class="button secondary" data-close>Conservar mis cambios</button><button class="button primary lime" data-refresh-confirm>Actualizar y descartar cambios sin guardar</button></div>';returnFocus=button;dialog.showModal();
+      }else await render(false);
+    }
+    if(action==='logout'){
+      if(app.querySelector('form[data-pending="yes"]'))return toast('Espera a que termine el envío antes de salir.');
+      if(dirtyForm())return askNavigation('logout',button);
+      await logout();
+    }
+    if(action==='samples'){
+      const caseId=snap.case.id;
+      if(snap.case.identity!=='1000000001'||snap.case.year!=='2025')throw new Error('Las muestras usan identificación 1000000001 y año 2025. Crea un caso sintético con esos datos.');
+      const missing=['draft','bank'].filter(kind=>!snap.documents.some(d=>d.kind===kind));
+      if(!missing.length)throw new Error('Las muestras no reemplazan tus archivos. Usa un caso nuevo para probar.');
+      button.disabled=true;button.textContent='Cargando y extrayendo PDFs sintéticos…';
+      for(const kind of missing){
+        const response=await fetch('/samples/'+kind+'.pdf');
+        if(!response.ok)throw new Error('No encontramos la muestra. Puedes cargar tu propio PDF compatible.');
+        await uploadFile(kind,new File([await response.blob()],kind+'-sintetico.pdf',{type:'application/pdf'}),caseId);
+      }
+      toast('PDFs sintéticos recibidos. Falta confirmar los campos.');await render(false);
+    }
+    if(action==='delete'){
+      const receipt=button.dataset.id===snap.annual?.receipt?.id;
+      const labor=snap.annual?.certificates.some(doc=>doc.id===button.dataset.id);
+      const impact=receipt?'Se retirará la constancia de este expediente.':
+        labor?'El borrador se actualizará con los certificados que queden en el caso.':
+        'Las propuestas y revisiones sobre esa evidencia quedarán desactualizadas. Las notas y registros conservan su trazabilidad histórica.';
+      dialog.innerHTML=`<h2 id="source-title">¿Eliminar este soporte?</h2><p>Se eliminarán el archivo y todas sus versiones. ${impact}</p><div class="mvp-actions"><button class="button secondary" data-close>Cancelar</button><button class="button primary" data-delete="${button.dataset.id}">Eliminar todas las versiones</button></div>`;returnFocus=button;dialog.showModal();
+    }
+    if(action==='delete-exogena'){
+      dialog.innerHTML='<h2 id="source-title">¿Eliminar los reportes de exógena?</h2><p>Se eliminarán todas las versiones y confirmaciones del caso. Las notas y revisiones se conservarán como anteriores. Los archivos ya descargados o incluidos en paquetes no se eliminan.</p><div class="mvp-actions"><button class="button secondary" data-close>Cancelar</button><button class="button primary" data-delete-exogena>Eliminar todas las versiones</button></div>';returnFocus=button;dialog.showModal();
+    }
+    if(action==='revoke-access'){
+      dialog.innerHTML=`<h2 id="source-title">¿Revocar el acceso de esta cuenta?</h2><p><strong>${esc(button.dataset.email)}</strong> dejará de abrir este caso, sus originales e informes y de guardar revisiones. Sus registros se conservarán como históricos. No se pueden recuperar archivos ya descargados.</p><div class="mvp-actions"><button class="button secondary" data-close>Conservar acceso</button><button class="button primary lime" data-revoke="${button.dataset.id}">Revocar acceso al caso</button></div>`;returnFocus=button;dialog.showModal();
+    }
+  }catch(error){toast(error.message);if(button.isConnected){button.disabled=false;if(button.dataset.action==='samples')button.textContent='Cargar ambos archivos de prueba';}}
+});
+
+let viewer=null;
+async function logout(){
+  await api('/api/auth/logout',{});session={user:null,csrf:null};snap=null;cases=[];dialog.innerHTML='';authChannel?.postMessage('changed');location.hash='/login';await render();
+}
+function openSource(id,page=1,key,button){
+  const doc=snap.versions.find(d=>d.id===id)??snap.annual?.certificates.find(d=>d.id===id)??
+    (snap.annual?.receipt?.id===id?snap.annual.receipt:null);
+  if(!doc)return toast('Esta fuente ya no está disponible.');
+  if(!Number.isInteger(page)||page<1||page>doc.extracted.pages.length)return toast('Indica una página existente del documento.');
+  viewer={doc,page,key,zoom:1};returnFocus=button;drawSource();dialog.showModal();dialog.querySelector('[data-close]').focus();
+}
+function drawSource(){
+  const {doc,page,key}=viewer,field=key?doc.extracted.fields[key]:null,confirmed=key?doc.confirmed?.[key]:null,dimensions=doc.extracted.pages[page-1];
+  const fieldLabel=employmentKinds.includes(doc.kind)?employmentLabels[key]:labels[key];
+  const corrected=confirmed&&(confirmed.value!==field?.value||confirmed.page!==field?.page);
+  const box=field?.page===page&&!corrected?field.bbox:null;
+  const highlight=box?`<span class="source-highlight" aria-hidden="true" style="left:${100*Math.max(0,box[0]-4)/dimensions.width}%;top:${100*Math.max(0,box[1]-5)/dimensions.height}%;width:${100*(box[2]-box[0]+8)/dimensions.width}%;height:${100*(box[3]-box[1]+10)/dimensions.height}%"></span>`:'';
+  dialog.innerHTML=`<div class="mvp-viewer-header"><div><h2 id="source-title">${esc(kinds[doc.kind])} · versión ${doc.version}</h2><p class="mvp-status">${esc(doc.name)} · Documento recibido, no verificado profesionalmente</p></div><button class="button secondary" data-close aria-label="Cerrar documento">✕</button></div><div class="mvp-viewer-controls"><button class="button secondary" data-page-change="-1" ${page===1?'disabled':''}>Anterior</button><strong>Página ${page} de ${doc.extracted.pages.length}</strong><button class="button secondary" data-page-change="1" ${page===doc.extracted.pages.length?'disabled':''}>Siguiente</button><a class="mvp-link" href="/api/documents/${doc.id}/file" download>Descargar PDF original</a></div>${key?`<div class="mvp-notice"><strong>${esc(fieldLabel)}</strong>Original extraído: ${esc(field?.raw||'No detectado')}. ${confirmed?'Lectura confirmada por ti: '+esc(['balance','wages','withholding'].includes(key)?money(confirmed.value):confirmed.value)+' · p. '+confirmed.page+'.':'Aún sin confirmación.'}${corrected?' Valor corregido/transcrito por ti: se muestra la página indicada sin inventar una ubicación exacta.':''}</div>`:''}<div class="mvp-page-image"><img src="/api/documents/${doc.id}/page/${page}" alt="Página ${page} del PDF original ${esc(doc.name)}">${highlight}</div><small class="mvp-status" style="overflow-wrap:anywhere">SHA-256: ${doc.sha}. La imagen proviene de este PDF; el marco solo localiza texto extraído, no valida su contenido.</small>`;
+  if(!isOwner()&&key){const notice=dialog.querySelector('.mvp-notice');notice.innerHTML=notice.innerHTML.replaceAll('por ti:','por el titular:');}
+  const chrome=document.createElement('div');chrome.className='source-chrome';
+  const zoom=document.createElement('button');zoom.className='button secondary';zoom.dataset.zoom='toggle';
+  zoom.textContent=viewer.zoom===1?'Ampliar':'Reducir';zoom.setAttribute('aria-label',viewer.zoom===1?'Ampliar página':'Reducir página');
+  dialog.querySelector('.mvp-viewer-controls').append(zoom);
+  chrome.append(dialog.querySelector('.mvp-viewer-header'),dialog.querySelector('.mvp-viewer-controls'));
+  dialog.prepend(chrome);
+  const image=dialog.querySelector('.mvp-page-image'),scroll=document.createElement('div');scroll.className='mvp-page-scroll';
+  scroll.setAttribute('tabindex','0');scroll.setAttribute('role','region');scroll.setAttribute('aria-label','Página original: usa las flechas para desplazarte');
+  image.before(scroll);scroll.append(image);
+  if(viewer.zoom>1){image.style.width='200%';image.style.maxWidth='none';}
+}
+dialog.addEventListener('click',async event=>{
+  if(event.target.closest('[data-leave-unsaved]')){
+    const destination=pendingNavigation,pending=dirtyForm();if(pending?.dataset)pending.dataset.dirty='no';app.querySelectorAll('form[data-dirty="yes"]').forEach(form=>{if(form.dataset)form.dataset.dirty='no';});dialog.close();
+    if(destination==='logout'){try{await logout();}catch(error){toast(error.message);}}
+    else location.hash=destination;
+    return;
+  }
+  if(event.target.closest('[data-refresh-confirm]')){dialog.close();await render(false);return;}
+  if(event.target.closest('[data-close]'))dialog.close();
+  const revoke=event.target.closest('[data-revoke]');
+  if(revoke){try{revoke.disabled=true;await api('/api/cases/'+snap.case.id+'/access/'+revoke.dataset.revoke+'/revoke',{confirm:'revocar'});dialog.close();authChannel?.postMessage('access');await render(false);toast('Acceso revocado. Los registros anteriores se conservan sin mostrar una revisión vigente.');}catch(error){toast(error.message);revoke.disabled=false;}}
+  const pageButton=event.target.closest('[data-page-change]');
+  if(pageButton){const delta=Number(pageButton.dataset.pageChange);viewer.page+=delta;drawSource();dialog.querySelector(`[data-page-change="${delta}"]`)?.focus();}
+  if(event.target.closest('[data-zoom]')){viewer.zoom=viewer.zoom===1?2:1;drawSource();dialog.querySelector('[data-zoom]').focus();}
+  const remove=event.target.closest('[data-delete]');
+  if(remove){try{
+    remove.disabled=true;
+    const annualView=path()[2]==='mi-anio';
+    await api('/api/documents/'+remove.dataset.delete+'/delete',{confirm:'eliminar'});
+    dialog.close();authChannel?.postMessage('evidence');await render(false);
+    toast(annualView?'Soporte y versiones retirados del caso.':'Soporte y versiones eliminados. Revisa la vigencia de tus propuestas.');
+  }catch(error){toast(error.message);remove.disabled=false;}}
+  const removeExo=event.target.closest('[data-delete-exogena]');
+  if(removeExo){try{removeExo.disabled=true;await api('/api/cases/'+snap.case.id+'/exogena-delete',{confirm:'eliminar',expected_report_id:snap.exogena_reports[0].id});dialog.close();authChannel?.postMessage('evidence');await render(false);toast('Reportes eliminados del caso. Revisa las notas anteriores.');}catch(error){toast(error.message);removeExo.disabled=false;}}
+});
+dialog.addEventListener('close',()=>{viewer=null;dialog.innerHTML='';if(returnFocus?.isConnected)returnFocus.focus();returnFocus=null;});
+app.addEventListener('focusin',event=>{
+  const nav=document.querySelector('.mobile-nav');
+  if(!nav||!matchMedia('(max-width:760px)').matches||!event.target.closest('main')||event.target.matches('h1,main'))return;
+  const box=event.target.getBoundingClientRect(),bar=nav.getBoundingClientRect();
+  if(box.bottom>bar.top-12||box.top<12)event.target.scrollIntoView({block:'center',behavior:'instant'});
+});
+document.querySelector('.skip-link').addEventListener('click',event=>{
+  event.preventDefault();const main=document.querySelector('#main-content');
+  main.setAttribute('tabindex','-1');main.focus();main.scrollIntoView({block:'start'});
+});
+window.addEventListener('hashchange',()=>{
+  if(restoreHash){restoreHash=false;return;}
+  const unsaved=app.querySelector('form[data-dirty="yes"]');
+  if(unsaved&&renderedRoute&&location.hash!==renderedRoute){
+    const destination=location.hash;restoreHash=true;location.hash=renderedRoute;
+    if(unsaved.dataset.pending==='yes')toast('Espera a que termine el envío antes de cambiar de vista.');
+    else askNavigation(destination);
+    return;
+  }
+  if(dialog.open)dialog.close();render();
+});
+window.addEventListener('beforeunload',event=>{if(dirtyForm()){event.preventDefault();event.returnValue='';}});
+window.addEventListener('error',()=>toast('La interfaz encontró un error. Actualiza la página antes de continuar.'));
+window.addEventListener('unhandledrejection',()=>toast('No pudimos completar la acción. Actualiza la página antes de continuar.'));
+try{session=await api('/api/auth/session');await render(false);}catch(error){app.innerHTML=`<main><h1>No hay conexión con tu espacio.</h1><p role="alert">${esc(error.message)}</p><button class="button primary" id="retry">Intentar de nuevo</button></main>`;document.querySelector('#retry').onclick=()=>location.reload();}

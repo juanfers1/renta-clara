@@ -1,0 +1,42 @@
+# Mi año · renta de 2025
+
+La guía empieza con el Excel de información exógena. Muestra los reportantes, importes y celdas de los pagos por salarios que reconoce. El titular puede seguir con sus certificados si todavía no tiene el Excel. Los valores reportados por terceros se usan para orientar y cotejar. [Información exógena y declaración sugerida de la DIAN](https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/preparese-para-la-declaracion/)
+
+La app pide un certificado a la vez y muestra los campos leídos en la misma pantalla. El titular confirma el valor y la página. Puede transcribir un campo que falta indicando su origen. El lector reconoce etiquetas acotadas y filas con casilla del Formulario 220 para salarios, ingresos brutos, aportes obligatorios a salud y pensión y retenciones. Las variantes de formato que el lector no identifica se pueden revisar manualmente. [Formulario 220 e instructivo](https://www.dian.gov.co/atencionciudadano/formulariosinstructivos/Formularios/2025/Formulario_220_2025.pdf)
+
+## Revisión de obligación y cálculo
+
+- La guía cubre un perfil inicial con residencia fiscal en Colombia, una primera declaración, uno o dos empleadores, ingresos laborales ordinarios, aportes obligatorios y la exención laboral general. Las respuestas «No sé» y los conceptos fuera de ese perfil dejan la estimación pendiente y permiten descargar el avance.
+- La revisión de obligación usa los criterios publicados para 2025 y distingue los límites inclusivos y exclusivos. Si un criterio ya se cumple, evita pedir los demás movimientos para decidir la obligación. Un campo vacío se conserva como dato pendiente. [Criterios de la DIAN](https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/todo-lo-que-usted-debe-saber-sobre-renta/)
+- El cálculo en centavos aplica los aportes confirmados, la exención del artículo 206.10, el límite del artículo 336, la tarifa del artículo 241 y el anticipo de primera declaración del artículo 807. La UVT de 2025 es $49.799. El resumen incluye las casillas principales y los importes previos al redondeo de diligenciamiento. [Estatuto Tributario](https://normograma.dian.gov.co/dian/compilacion/docs/estatuto_tributario.htm), [UVT de 2025](https://normograma.dian.gov.co/dian/compilacion/docs/resolucion_dian_0193_2024.htm), [Formulario 210 e instructivo](https://www.dian.gov.co/atencionciudadano/formulariosinstructivos/Formularios/2026/Formulario_210_2026.pdf)
+- Se bloquea la estimación cuando faltan aportes o ingresos brutos, cuando los certificados y el Excel presentan una diferencia laboral reconocida o cuando un soporte identifica un concepto fuera del alcance. El total de bienes y deudas es informado por el titular. Un certificado de una cuenta permite detectar un total incompatible, pero el saldo individual se mantiene separado del total de bienes.
+- El saldo es una **estimación previa a sanciones e intereses**. Quedan fuera la liquidación por extemporaneidad y los perfiles que requieren tratamiento tributario adicional. El cierre remite a la guía de la DIAN para diligenciar, firmar y presentar. [Presentación y pago](https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/como-hacer-su-declaracion/)
+
+## Resumen y constancia
+
+El titular puede descargar un ZIP con un resumen HTML independiente y las versiones actuales de sus certificados laborales confirmados. Las referencias indican la página de origen. El ZIP incluye las filas laborales reconocidas de la Exógena como referencias a celdas. El Excel completo, los originales bancarios y la constancia se conservan como archivos separados del caso.
+
+La constancia es un PDF que el titular vincula voluntariamente al expediente. Se guarda como archivo aportado, con presentación sin comprobar. El acceso de una persona revisora al cotejo bancario no incluye los certificados laborales, el resumen laboral ni la constancia. El titular puede sustituir o retirar la constancia. El modo protegido requiere reconstruir el procesador de documentos tras actualizar el código. [Operación en modo protegido](operacion-modo-protegido.md)
+
+## Probar con datos sintéticos
+
+1. Crea un caso con identificación **1000000001**, año **2025** y la opción **Entender mi año y preparar mi borrador**.
+2. Carga el [Excel de ejemplo](../samples/exogena-mi-anio-sintetica.xlsx). Aparecen Bosque Ejemplo SAS en F21 y Nube Ejemplo SAS en F22.
+3. Elige **Dos empresas**, carga y confirma el [primer certificado](../samples/empleo-1-sintetico.pdf) y el [segundo certificado](../samples/empleo-2-sintetico.pdf).
+4. En la revisión de obligación, elige residencia en Colombia, primera declaración, sin responsabilidad de IVA y sin otras situaciones para este caso. Ingresa **42.850.000** en bienes y **0** en deudas. El caso sintético muestra $70.000.000 en ingresos brutos, $5.600.000 en aportes, $48.300.000 en base estimada y $2.000.000 de saldo estimado a favor antes de recargos.
+5. Prueba «¿Me toca declarar?», descarga el resumen y abre las páginas de los soportes. Para ensayar el archivo de la constancia, usa la [muestra sintética](../samples/constancia-sintetica.pdf).
+
+### Arranque local con la guía integrada
+
+```sh
+rc_demo_dir=$(mktemp -d /tmp/rc-mi-anio-XXXXXX)
+.venv/bin/python backend/server.py --port 4190 --data-dir "$rc_demo_dir"
+```
+
+La guía funciona con temas y respuestas fundamentadas en el expediente. Puede interpretar preguntas sobre la Exógena, obligación de declarar, pendientes, salarios, retenciones, banco y resultado. El modo de desarrollo permite usar Qwen local opcionalmente con `--guide-port` y el alias `renta-clara-qwen`. Cuando se activa, el modelo recibe la pregunta para seleccionar el tema. La aplicación arma las respuestas con las cifras vigentes y sus fuentes.
+
+## Comprobación de esta versión
+
+Pasaron 132 pruebas de backend, incluidas las del modo protegido en macOS, y 50 de frontend. Se recorrió la demo desde la carga de Excel hasta el ZIP y la constancia en el navegador, con revisión a 1440, 390 y 320 px. Las comprobaciones se hicieron con insumos sintéticos. Queda pendiente contrastar la estimación con casos reales revisados por un profesional y observar el recorrido con personas que normalmente delegan la declaración.
+
+Los expedientes anteriores conservan sus archivos y confirmaciones. Si un certificado guardado con el lector anterior carece de ingresos brutos o aportes, se pueden transcribir los campos desde la página de origen o volver a cargar el PDF con el lector actualizado y confirmar la nueva versión.
