@@ -230,6 +230,29 @@ test('the guided journey offers a handoff when the user is unsure of the employm
   assert.doesNotMatch(empty,/\/annual-package/);
 });
 
+test('the progress steps name the stage that is actually open and the result closes with what comes next',()=>{
+  const h=harness(async()=>response(200,{}));
+  const current=html=>html.match(/aria-current="step">.*?<span class="annual-step-name">([^<]+)/)[1];
+  h.run(`snap={case:{id:'example',year:'2025',label:'Caso sintético'},documents:[],exogena_comparison:{comparable:false},
+    annual:{profile:'one',totals:{wages:'3840000000',withholding:'120000000'},tax_revision:0,
+      tax:{step:'contexto',facts:{},screening:{status:'pendiente',criteria:[]},estimate:null,reason:null},
+      certificates:[{id:'doc',kind:'employment_first',confirmed:{wages:{page:1},withholding:{page:1}}}]}};`);
+  const checkpoint=h.run("annualPage(['caso','example','mi-anio'])");
+  assert.match(checkpoint,/Lo que dicen tus certificados/);
+  assert.equal(current(checkpoint),'Certificados');
+  assert.doesNotMatch(checkpoint,/¿Qué sigue\?/);
+  assert.equal(current(h.run("annualPage(['caso','example','mi-anio','calculo'])")),'Tu situación');
+  h.run("snap.annual.tax_revision=1;snap.annual.tax.step='resultado'");
+  const result=h.run("annualPage(['caso','example','mi-anio'])");
+  assert.equal(current(result),'Resultado');
+  assert.equal(result.match(/paso completado/g).length,3);
+  assert.match(result,/¿Qué sigue\?/);
+  assert.match(result,/Guardar constancia/);
+  assert.equal(result.match(/class="button primary lime"/g).length,1);
+  h.run("snap.annual.receipt={id:'receipt',name:'constancia.pdf'}");
+  assert.match(h.run("annualPage(['caso','example','mi-anio'])"),/La presentación está sin comprobar/);
+});
+
 test('Isa preserves the intent within a case and clears earlier turns when evidence or account changes',()=>{
   const h=harness(async()=>response(200,{}));
   h.run(`snap={case:{id:'first'},revision:'original',annual:{profile:'one',certificates:[]}};

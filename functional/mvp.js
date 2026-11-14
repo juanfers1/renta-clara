@@ -382,6 +382,24 @@ function annualTaxDownload(){
     <p class="mvp-status">${hasCertificates?'Incluye el resumen y tus certificados laborales confirmados.':'Incluye el resumen de los datos identificados en el Excel.'} Tú decides con quién compartirlo.</p>`;
 }
 
+function annualNextSteps(receipt){
+  const hasCertificates=snap.annual.certificates.some(doc=>doc.confirmed);
+  return `<section class="annual-next" aria-labelledby="annual-next-title">
+    <h3 id="annual-next-title">¿Qué sigue?</h3>
+    <p>Renta Clara te ayuda a preparar y entender. La declaración se presenta en la DIAN. Tu avance queda guardado en este caso.</p>
+    <ul>
+      <li><div><strong>Descarga tu resumen</strong>
+        <span>${hasCertificates?'Incluye el resumen y tus certificados laborales confirmados.':'Incluye el resumen de los datos identificados en el Excel.'} Te sirve para diligenciar o para llevarlo a tu contador. Tú decides con quién compartirlo.</span></div>
+        <a class="button primary lime" href="/api/cases/${snap.case.id}/annual-package" download>Descargar resumen con soportes</a></li>
+      <li><div><strong>Presenta en la DIAN</strong>
+        <span>La guía oficial explica cómo diligenciar, firmar y presentar la declaración.</span></div>
+        <a class="button secondary" href="${annualDian}como-hacer-su-declaracion/" target="_blank" rel="noopener noreferrer">Cómo presentar en la DIAN <span aria-hidden="true">↗</span></a></li>
+      <li><div><strong>${receipt?'Tu constancia':'Guarda tu constancia'}</strong>
+        <span>${receipt?'Guardaste un PDF de constancia. La presentación está sin comprobar.':'Cuando la hayas presentado, guarda aquí el PDF que te entregue la DIAN.'}</span></div>
+        <a class="button secondary" href="${href('mi-anio/constancia')}">${receipt?'Ver mi constancia':'Guardar constancia'}</a></li>
+    </ul></section>`;
+}
+
 function annualReceipt(receipt, replacing){
   if(receipt&&!replacing){
     return `<p class="annual-evidence-label">PDF aportado por ti · Presentación sin comprobar</p>
@@ -418,19 +436,16 @@ function annualTaxResult(tax){
       <p>Antes de sanciones e intereses. ${receipt?'Guardaste un PDF de constancia. La presentación está sin comprobar.':'La declaración sigue sin presentar en Renta Clara.'}</p>
       ${isaExplain('resultado','saldo estimado')}
     </section>
-    <div class="annual-final-action">${annualTaxDownload()}</div>
     <p>De los ingresos restamos los aportes obligatorios y la parte exenta. La tarifa del año se aplica a esa base. Luego se tienen en cuenta las retenciones y el anticipo.</p>
     <dl class="annual-values annual-tax-values">
       ${[['32','Ingresos laborales brutos'],['33','Aportes obligatorios de salud y pensión'],['36','Parte exenta de tus ingresos'],['111','Base para calcular el impuesto'],['129','Impuesto estimado'],['132','Retenciones que ya te descontaron'],['133','Anticipo estimado del siguiente año']].map(([line,label])=>
         `<div><dt>${label}</dt><dd>${money(estimate.lines[line])}${line==='132'?isaExplain('retenciones','retenciones'):''}</dd></div>`).join('')}</dl>
       <p class="mvp-status">Los certificados respaldan los ingresos, aportes y retenciones. Los bienes y deudas los informaste tú.</p>
       <div class="annual-sources">${annualSources('gross')}</div>`:
-      `${tax.reason?`<p class="mvp-notice">${esc(tax.reason)}</p>`:''}
-      <div class="annual-final-action">${annualTaxDownload()}</div>`}
+      `${tax.reason?`<p class="mvp-notice">${esc(tax.reason)}</p>`:''}`}
+    ${annualNextSteps(receipt)}
     <div class="annual-secondary">
       <a class="mvp-link" href="${href('mi-anio/calculo/contexto')}">Revisar mis respuestas</a>
-      <a class="mvp-link" href="${annualDian}como-hacer-su-declaracion/" target="_blank" rel="noopener noreferrer">Cómo presentar en la DIAN</a>
-      <a class="mvp-link" href="${href('mi-anio/constancia')}">${receipt?'Ver mi constancia':'Guardar constancia'}</a>
     </div></div>`;
 }
 
@@ -441,15 +456,15 @@ function annualTaxTask(tax, certificates, requested){
     const names={contexto:'Mi situación',bienes:'Mis bienes y deudas',movimientos:'Mis movimientos'};
     return [taxGroups[step].title,`${annualTaxForm(step,tax)}<div class="annual-secondary">
       ${nextLinks.map(group=>`<a class="mvp-link" href="${href('mi-anio/calculo/'+group)}">${names[group]}</a>`).join('')}
-      <a class="mvp-link" href="/api/cases/${snap.case.id}/annual-package" download>Descargar el avance</a></div>`];
+      <a class="mvp-link" href="/api/cases/${snap.case.id}/annual-package" download>Descargar el avance</a></div>`,2];
   }
   if(step==='certificados'){
     const missing=certificates.filter(doc=>Object.keys(employmentTaxLabels).some(key=>!doc.confirmed?.[key]));
     return ['Completa los datos de tus certificados',`<p>${esc(tax.reason)}</p>
       <div class="annual-secondary">${(missing.length?missing:certificates).map(doc=>
-        `<a class="mvp-link" href="${href('mi-anio/aportes/'+doc.kind)}">${kinds[doc.kind]}</a>`).join('')}</div>`];
+        `<a class="mvp-link" href="${href('mi-anio/aportes/'+doc.kind)}">${kinds[doc.kind]}</a>`).join('')}</div>`,1];
   }
-  return [step==='resultado'?'Así se calculó tu resultado':step==='sin_criterio'?'Tu revisión de obligación':'Tu caso requiere revisar algo más',annualTaxResult(tax)];
+  return [step==='resultado'?'Así se calculó tu resultado':step==='sin_criterio'?'Tu revisión de obligación':'Tu caso requiere revisar algo más',annualTaxResult(tax),3];
 }
 
 function annualDocuments(){
@@ -475,12 +490,14 @@ function annualPage(parts){
   const slot=edit?.kind||taxEdit?.kind||missing;
   const doc=edit||taxEdit||certificates.find(doc=>doc.kind===slot);
   const receiptPage=parts[3]==='constancia';
-  const stage=receiptPage?2:!profile||profile==='other'||editProfile?0:totals&&!edit&&!taxEdit&&!replacement?2:1;
-  let title,task;
+  // Etapas: 0 Tu año · 1 Certificados · 2 Tu situación · 3 Resultado.
+  let title,task,stage=1;
   if(receiptPage){
+    stage=3;
     title='Tu constancia';
     task=annualReceipt(receipt,parts[4]==='cambiar');
   }else if(editProfile){
+    stage=0;
     title=profile?'Actualiza los datos de tu año':'Empecemos por tu trabajo';
     task=annualProfile();
   }else if(replacement){
@@ -492,24 +509,27 @@ function annualPage(parts){
       'Sube '+(slot===employmentKinds[0]?'tu primer certificado':'el certificado de tu segundo empleo');
     task=doc?annualFields(doc,Boolean(edit),Boolean(taxEdit)):`<p>Pide a tu empleador el certificado de ingresos y retenciones de ${esc(snap.case.year)}. También se llama Formulario 220.</p>${annualUpload(slot)}`;
   }else if(totals&&tax&&(parts[3]==='calculo'||tax_revision>0)){
-    [title,task]=annualTaxTask(tax,certificates,parts[3]==='calculo'?parts[4]:null);
+    [title,task,stage]=annualTaxTask(tax,certificates,parts[3]==='calculo'?parts[4]:null);
   }else if(totals){
-    title='Tu borrador, explicado';
+    title='Lo que dicen tus certificados';
     task=annualResult(totals);
   }else if(issue){
     title='Revisa los certificados';
     task=`<p class="mvp-notice">${esc(issue)}</p><div class="annual-secondary">${certificates.map(item=>
       `<a class="mvp-link" href="${href('mi-anio/editar/'+item.kind)}">${kinds[item.kind]}</a>`).join('')}</div>`;
   }else if(profile==='other'){
+    stage=0;
     title='Reúne lo que ya tienes';
     task=`<p>Tu caso puede necesitar otros certificados. Puedes llevar el avance a quien te ayude a preparar la declaración.</p>
       ${intake?.state==='disponible'||certificates.some(doc=>doc.confirmed)?annualTaxDownload():
         action('Ir a los soportes',href('documentos'),'primary lime')}
       <div class="annual-secondary"><a class="mvp-link" href="${href('mi-anio/perfil')}">Cambiar mi respuesta sobre el trabajo</a></div>`;
   }else if(!profile&&intake?.state!=='disponible'){
+    stage=0;
     title='Empieza con el archivo de la DIAN';
     task=annualIntake();
   }else{
+    stage=0;
     title='Empecemos por tu trabajo';
     task=annualIntake()+annualProfile();
   }
@@ -517,8 +537,8 @@ function annualPage(parts){
   const bankVisible=bank.comparable||intake?.bank_rows>0||snap.documents.some(item=>item.kind==='bank');
   const suggestion=tax?.estimate?'¿Cómo calcularon mi impuesto?':totals?'¿Me toca declarar?':profile?'¿Qué me falta?':'¿Qué es la Exógena?';
   return `${heading('Así fue tu '+snap.case.year+'.','Reúne tus datos, entiende cada cifra y prepara tu borrador a tu ritmo.','home')}
-    <ol class="annual-steps" aria-label="Tu progreso">${['Tu año','Soportes','Resultado'].map((name,index)=>
-      `<li class="${index===stage?'annual-current':''}" ${index===stage?'aria-current="step"':''}><span aria-hidden="true">${index+1}</span>${name}</li>`).join('')}</ol>
+    <ol class="annual-steps" aria-label="Tu progreso">${['Tu año','Certificados','Tu situación','Resultado'].map((name,index)=>
+      `<li class="${index===stage?'annual-current':index<stage?'annual-done':''}" ${index===stage?'aria-current="step"':''}><span class="annual-step-mark" aria-hidden="true">${index<stage?'✓':index+1}</span><span class="annual-step-name">${name}${index<stage?'<span class="sr-only">, paso completado</span>':''}</span></li>`).join('')}</ol>
     <div class="annual-layout">
       <section class="annual-task mvp-card"><h2 id="annual-task-title" tabindex="-1">${title}</h2>${task}
         ${receiptPage?`<a class="mvp-link annual-profile-edit" href="${href('mi-anio')}">Volver a Mi año</a>`:
