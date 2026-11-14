@@ -2,9 +2,7 @@
 import json
 import html
 import re
-import threading
 import unicodedata
-import urllib.request
 from decimal import Decimal
 
 from extraction import EMPLOYMENT_KINDS, ISSUER_FIELD
@@ -25,7 +23,7 @@ TOPICS = {
     "pendientes": r"que (?:me )?falta|siguiente paso|por hacer|que sigue|debo subir|necesito adjuntar",
     "obligacion": r"me toca (?:declarar|presentar)|debo (?:declarar|presentar)|tengo que (?:declarar|presentar)|obligaci|tope",
     "empleadores": r"empleador|empresa|trabajo|empleo|sueldo|salari|ingreso|pago laboral",
-    "retenciones": r"retenci|descont",
+    "retenciones": r"retenci|descont|descuento",
     "banco": r"banco|cuenta|saldo|diferencia|certificado bancario",
     "exogena": r"exogena|sugerida|excel|terceros",
     "resultado": r"declara|borrador|210|impuesto|pagar|present|firma|saldo a favor|saldo estimado",
@@ -124,7 +122,7 @@ def default_topic(question):
     ascii_text = plain(question)
     if re.search(TOPICS["pendientes"], ascii_text) and re.search(TOPICS["banco"], ascii_text):
         return "banco"
-    if re.search(r"saldo (?:a favor|estimado|por pagar)", ascii_text):
+    if re.search(r"saldo (?:a favor|estimado|por pagar)|sale (?:a favor|por pagar)", ascii_text):
         return "resultado"
     for topic in ("pendientes", "obligacion", "retenciones", "exogena", "banco", "empleadores", "resultado"):
         if re.search(TOPICS[topic], ascii_text):
@@ -132,49 +130,20 @@ def default_topic(question):
     return "otra"
 
 
-class LocalGuide:
-    """The model selects a topic; only app code supplies amounts and source links."""
-
-    def __init__(self, port):
-        if not 1 <= port <= 65535:
-            raise ValueError("Puerto de IA local no válido.")
-        self.endpoint = f"http://127.0.0.1:{port}/v1/chat/completions"
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-        self.slots = threading.BoundedSemaphore(1)
-
-    def topic(self, question):
-        if not self.slots.acquire(blocking=False):
-            return None
-        try:
-            body = {
-                "model": "renta-clara-qwen", "temperature": 0, "max_tokens": 30,
-                "chat_template_kwargs": {"enable_thinking": False},
-                "messages": [
-                    {"role": "system", "content": "Clasifica: pendientes (siguiente paso), obligacion (si debe declarar), empleadores (sueldos), retenciones (descuentos a título de renta), banco (saldo de cuenta), exogena (reporte de terceros), resultado (cálculo o presentación), otra (ninguno). Responde con el objeto JSON pedido."},
-                    {"role": "user", "content": question},
-                ],
-                "response_format": {"type": "json_schema", "json_schema": {"name": "tema", "schema": {
-                    "type": "object", "properties": {"tema": {"enum": [*TOPICS, "otra"]}},
-                    "required": ["tema"], "additionalProperties": False,
-                }}},
-            }
-            req = urllib.request.Request(self.endpoint, json.dumps(body).encode(), {"Content-Type": "application/json"})
-            with self.opener.open(req, timeout=12) as response:
-                result = json.loads(response.read(32769))
-            topic = json.loads(result["choices"][0]["message"]["content"])["tema"]
-            return topic if topic in (*TOPICS, "otra") else None
-        except (OSError, ValueError, LookupError, TypeError, AttributeError):
-            return None
-        finally:
-            self.slots.release()
+def evidence_stamp(snap):
+    guided = snap["annual"]
+    return [guided["profile"], [[doc["id"], doc["revision_id"]] for doc in guided["certificates"]],
+            guided["tax_revision"], guided["receipt"]["id"] if guided["receipt"] else None]
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
+def employment_sources(guided, key):
+    return [{"id": doc["id"], "key": key, "page": doc["confirmed"][key]["page"],
+             "label": f"Empleo {EMPLOYMENT_KINDS.index(doc['kind']) + 1}",
+             "amount": doc["confirmed"][key]["value"]}
+            for doc in guided["certificates"] if doc["confirmed"] and key in doc["confirmed"]]
 
 
-def answer(snap, topic, used_model):
+def answer(snap, topic):
     guided = snap["annual"]
     messages = {
         "pendientes": "Tu guía muestra qué falta confirmar en este caso.",
@@ -186,15 +155,13 @@ def answer(snap, topic, used_model):
         "resultado": "Tu borrador reúne los importes de salarios y retenciones que confirmaste. Falta completar los demás conceptos y la liquidación.",
         "otra": "Puedo ayudarte con los salarios, retenciones, saldo bancario, reporte de la DIAN y borrador de este caso. Prueba «¿De dónde salen mis retenciones?».",
     }
-    response = {"text": messages[topic], "topic": topic, "local_ai": used_model, "revision": snap["revision"],
-                "evidence": [guided["profile"], [[doc["id"], doc["revision_id"]] for doc in guided["certificates"]],
-                             guided["tax_revision"], guided["receipt"]["id"] if guided["receipt"] else None]}
+    response = {"text": messages[topic], "topic": topic, "local_ai": False, "revision": snap["revision"],
+                "evidence": evidence_stamp(snap)}
     if topic in ("empleadores", "retenciones"):
         key = "wages" if topic == "empleadores" else "withholding"
         if guided["totals"]:
             response["amount"] = guided["totals"][key]
-            response["sources"] = [{"id": doc["id"], "key": key, "page": doc["confirmed"][key]["page"]}
-                                   for doc in guided["certificates"]]
+            response["sources"] = employment_sources(guided, key)
         response["text"] += " Puedes abrir los certificados usados." if guided["totals"] else " Confirma los certificados que faltan para ver la suma."
     if topic == "banco":
         comparison = snap["exogena_comparison"]
@@ -208,8 +175,19 @@ def answer(snap, topic, used_model):
         else:
             response["text"] += " " + comparison["reason"]
     if topic == "exogena":
-        response["text"] += (" Ya cargaste el reporte de este caso." if snap["exogena_reports"]
-                             else " Puedes cargar el Excel en Soportes cuando lo tengas.")
+        intake = guided["intake"]
+        response["text"] = ("La exógena es el reporte de lo que terceros informaron a la DIAN. "
+                            "La declaración sugerida es un borrador con algunas casillas ya llenas. "
+                            "Puedes contrastar lo reportado con tus certificados y completar o corregir la sugerida en la DIAN.")
+        if intake["state"] == "disponible":
+            response["reports"] = [
+                {"id": intake["report_id"], "name": employer["name"], "cell": f"Reporte!{row['cell']}", "amount": row["cents"]}
+                for employer in intake["payroll"][:6] for row in employer["rows"][:4]
+            ]
+            response["text"] += (" Estas cifras son salarios reportados por tus empleadores."
+                                 if response["reports"] else " Este Excel no tiene filas de salario que podamos identificar.")
+        if intake["state"] == "incompatible":
+            response["text"] += " El Excel guardado corresponde a otro caso. Usa el reporte de este titular y año."
         response["reference"] = DIAN
     if topic == "obligacion":
         screen = guided["tax"]["screening"]
@@ -227,7 +205,9 @@ def answer(snap, topic, used_model):
         response["action"] = "assessment"
     if topic == "pendientes":
         step = guided["tax"]["step"]
-        if not guided["profile"]:
+        if guided["profile"] == "other":
+            response["text"] = "Tu situación requiere revisar otros soportes. Puedes guardar lo que ya reuniste y consultarlo con tu contador."
+        elif not guided["profile"]:
             response["text"] = "Empieza con el archivo de la DIAN, si lo tienes, y cuéntanos cuántas empresas te pagaron."
         elif not guided["totals"]:
             response["text"] = guided["issue"] or "Carga y confirma los certificados laborales que te faltan. Encontrarás el siguiente en Mi año."
@@ -248,7 +228,13 @@ def answer(snap, topic, used_model):
         response["text"] = "El cálculo preliminar muestra un saldo " + labels[estimate["kind"]] + " antes de sanciones e intereses."
         response["text"] += " El saldo combina el impuesto y el anticipo estimados, y descuenta las retenciones que ya te practicaron."
         response["amount"] = estimate["amount"]
+        response["breakdown"] = [
+            {"label": ESTIMATE_LINES[line], "amount": estimate["lines"][line]} for line in ("129", "132", "133")
+        ]
+        response["sources"] = employment_sources(guided, "withholding")
         response["action"] = "assessment"
+    elif topic == "resultado":
+        response["text"] = guided["tax"]["reason"] or "La estimación está pendiente. Completa el paso actual de Mi año."
     if topic in ("empleadores", "retenciones", "resultado"):
         response["reference"] = FORM
     return response

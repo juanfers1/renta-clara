@@ -22,6 +22,7 @@ const money = value => {
   return (n<0n?'−':'')+'$ '+(a/100n).toLocaleString('es-CO')+(a%100n?','+(a%100n).toString().padStart(2,'0'):'');
 };
 let session = {user:null,csrf:null}, snap = null, cases = [], renderId = 0, toastTimer, returnFocus, refreshing=false;
+let isaChat=null;
 const reauth=document.querySelector('#reauth-dialog'), submissions=new WeakMap();
 const dirtyForm=()=>app.querySelector('form[data-dirty="yes"],form[data-pending="yes"]:not([data-form="guide-question"])');
 let pausedUser=null;
@@ -34,6 +35,13 @@ function askNavigation(destination,button){
 function pauseSession(){
   if(!session.user||reauth.open)return;
   pausedUser=session.user;session.csrf=null;
+  isaChat=null;
+  for(const selector of ['.isa-conversation','.isa-status']){
+    const element=app.querySelector(selector);
+    if(element)element.textContent='';
+  }
+  const goal=app.querySelector('#isa-goal');
+  if(goal)goal.value='preparar';
   if(dialog.open)dialog.close();
   app.inert=true;
   reauth.innerHTML=`<h2 id="reauth-title">Tu sesión venció o se cerró.</h2><p>Lo guardado sigue en el servidor. Conservamos los cambios sin guardar y el archivo seleccionado en esta pestaña; no actualices ni cierres la página todavía.</p><form class="mvp-form"><label>Cuenta<input name="email" value="${esc(pausedUser.email)}" readonly autocomplete="username"></label><label>Contraseña<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="current-password"></label><button class="button primary lime">Iniciar sesión y continuar</button></form><button class="mvp-link quiet-button" data-discard-session>Descartar cambios sin guardar y salir</button>`;
@@ -71,7 +79,8 @@ async function refreshEvidence(){
   }
   if(dirtyForm()){
     if(dialog.open)dialog.close();
-    app.querySelectorAll('.mvp-comparison,.mvp-exogena-comparison,.mvp-readiness,.mvp-hero,.mvp-stage-strip,.mvp-review-history,.annual-result,.annual-answer').forEach(el=>el.hidden=true);
+    isaChat=null;
+    app.querySelectorAll('.mvp-comparison,.mvp-exogena-comparison,.mvp-readiness,.mvp-hero,.mvp-stage-strip,.mvp-review-history,.annual-result,.annual-guide').forEach(el=>el.hidden=true);
     app.querySelectorAll('.mvp-context-list li').forEach(el=>{
       if(!el.querySelector('[data-stale-context]')){
         const label=document.createElement('strong');label.dataset.staleContext='yes';label.textContent='Evidencia anterior: revisar vigencia';el.prepend(label);
@@ -111,6 +120,7 @@ const heading = (title,description,art='review') => `<div class="mvp-page-headin
 
 async function api(url,data){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000);
+  const requestToken=session.csrf;
   let response;
   try{response = await fetch(url,{signal:controller.signal,credentials:'same-origin',method:data===undefined?'GET':'POST',headers:data===undefined?{}:{'Content-Type':'application/json','X-CSRF-Token':session.csrf??''},body:data===undefined?undefined:JSON.stringify(data)});}
   catch{throw new Error(data===undefined?'No hay conexión. Intenta de nuevo cuando el servidor esté disponible.':'Se interrumpió la conexión y no pudimos confirmar el resultado. Conserva estos datos y vuelve a intentar; el mismo envío no se guardará dos veces.');}
@@ -118,7 +128,7 @@ async function api(url,data){
   let result;
   try{result=await response.json();}
   catch{throw new Error('La respuesta se interrumpió. Revisa la conexión y vuelve a intentar el mismo envío; no duplicará lo guardado.');}
-  if(response.status===401)pauseSession();
+  if(response.status===401&&session.csrf===requestToken)pauseSession();
   if(!response.ok){const error=new Error(result.error || 'No pudimos completar la operación.');error.status=response.status;throw error;}
   return result;
 }
@@ -131,7 +141,7 @@ function submitOnce(form,url,payload){
 function toast(text){message.textContent=text;message.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>message.hidden=true,6500);}
 function formError(form,error){let el=form.querySelector('.mvp-error');if(!el){el=document.createElement('p');el.className='mvp-error';el.setAttribute('role','alert');form.prepend(el);}el.textContent=error.message;el.scrollIntoView({block:'nearest'});}
 function clearPrivateView(){
-  if(dialog.open)dialog.close();dialog.innerHTML='';snap=null;
+  if(dialog.open)dialog.close();dialog.innerHTML='';snap=null;isaChat=null;
   app.innerHTML='<main><p>Actualizando el acceso a tu espacio…</p></main>';location.hash='/casos';
 }
 
@@ -165,6 +175,90 @@ function caseList(){
 
 const caseHome=c=>c.role!=='reviewer'&&c.year==='2025'&&c.workflow==='exogena'?'mi-anio':'inicio';
 const annualStamp=annual=>JSON.stringify(annual?[annual.profile,annual.certificates.map(d=>[d.id,d.revision_id]),annual.tax_revision??0,annual.receipt?.id??null]:null);
+
+const isaGoals={
+  preparar:['La quiero preparar yo','¿Qué me falta para preparar mi declaración?'],
+  contador:['La revisaré con mi contador','¿Qué me falta para compartir el avance?'],
+  dian:['Tengo información de la DIAN','¿Cómo reviso la exógena o la declaración sugerida?'],
+};
+const isaQuestions={
+  resultado:'¿Cómo se calculó mi saldo estimado?',
+  retenciones:'¿De dónde salen mis retenciones?',
+};
+
+function syncIsa(){
+  if(!session.user||!snap?.annual||!isOwner()){isaChat=null;return null;}
+  const key=session.user.id+':'+snap.case.id;
+  const stamp=JSON.stringify([snap.revision,annualStamp(snap.annual)]);
+  if(isaChat?.key!==key)isaChat={key,stamp,goal:'preparar',turns:[]};
+  else if(isaChat.stamp!==stamp)isaChat={...isaChat,stamp,turns:[]};
+  return isaChat;
+}
+
+function isaExplain(topic,label){
+  return `<button type="button" class="mvp-link quiet-button isa-explain" data-isa-focus="${topic}" aria-label="Explícame esta cifra, ${esc(label)}">Explícame esta cifra</button>`;
+}
+
+function isaNext(next){
+  if(!next)return '';
+  const label=esc(next.label);
+  switch(next.action){
+    case 'task': return `<button type="button" class="mvp-link quiet-button" data-isa-task>${label}</button>`;
+    case 'package': return `<a class="mvp-link" href="/api/cases/${snap.case.id}/annual-package" download>${label}</a>`;
+    case 'assessment': return location.hash===href('mi-anio/calculo')
+      ? '<button type="button" class="mvp-link quiet-button" data-isa-task>Ir al paso actual</button>'
+      : `<a class="mvp-link" href="${href('mi-anio/calculo')}">${label}</a>`;
+    case 'documents': return `<a class="mvp-link" href="${href('documentos')}">${label}</a>`;
+    case 'dian': return `<a class="mvp-link" href="${annualDian}como-hacer-su-declaracion/" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    default: return '';
+  }
+}
+
+function isaTurn({question,result}){
+  return `<li class="isa-turn"><p class="isa-question">${esc(question)}</p>
+    <div class="isa-answer">
+      <small class="isa-mode">${result.local_ai?'Isa · IA local':'Isa · Guía del caso'}</small>
+      ${result.orientation?`<p>${esc(result.orientation)}</p>`:''}
+      <p>${esc(result.text)}</p>${result.amount!=null?`<strong class="isa-amount">${money(result.amount)}</strong>`:''}
+      ${result.breakdown?`<dl class="isa-facts">${result.breakdown.map(({label,amount})=>
+        `<div><dt>${esc(label)}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>`:''}
+      <div class="annual-sources isa-sources">${(result.sources||[]).map((source,i)=>
+        `<button type="button" class="mvp-link quiet-button" data-source="${source.id}" data-key="${source.key}" data-page="${source.page}">${esc(source.label||'Empleo '+(i+1))} · página ${source.page}${source.amount!=null?' · '+money(source.amount):''}</button>`).join('')}
+        ${result.spreadsheet?`<a class="mvp-link" href="/api/exogena/${result.spreadsheet.id}/file" download>${esc(result.spreadsheet.cell)} · Excel</a>`:''}
+        ${(result.reports||[]).map(row=>`<a class="mvp-link" href="/api/exogena/${row.id}/file" download>${esc(row.name)} · ${esc(row.cell)}${row.amount!=null?' · '+money(row.amount):''}</a>`).join('')}
+      </div>
+      ${result.handoff?`<div class="isa-handoff"><p><strong>Para conversar con tu contador</strong></p>
+        <p>${esc(result.handoff.status)}</p><p>${esc(result.handoff.question)}</p>
+        <button type="button" class="mvp-link quiet-button" data-isa-copy="${esc(result.handoff.question)}">Copiar pregunta</button></div>`:''}
+      <div class="isa-links">${isaNext(result.next)}
+        ${result.reference?`<a class="mvp-link" href="${esc(result.reference)}" target="_blank" rel="noopener noreferrer">Ver referencia de la DIAN</a>`:''}</div>
+    </div>
+  </li>`;
+}
+
+function isaPanel(suggestion){
+  const {goal='preparar',turns=[]}=isaChat??{};
+  return `<section class="annual-guide" aria-labelledby="isa-title">
+    <div class="isa-heading"><span class="isa-avatar" aria-hidden="true">I</span>
+      <div><h2 id="isa-title" tabindex="-1">Isa</h2><span>Asistente virtual de Renta Clara</span></div></div>
+    <p class="isa-intro">Te ayudo a entender tus cifras, encontrar sus soportes y saber qué sigue.</p>
+    <label class="isa-goal" for="isa-goal">Cómo quieres avanzar
+      <select id="isa-goal">${Object.entries(isaGoals).map(([id,[name]])=>
+        `<option value="${id}"${id===goal?' selected':''}>${name}</option>`).join('')}</select></label>
+    <div class="isa-conversation">${isaConversation(turns)}</div>
+    <form class="mvp-form isa-form" data-form="guide-question">
+      <label>Tu pregunta<input name="question" placeholder="${suggestion}" minlength="3" maxlength="300" required autocomplete="off"></label>
+      <button type="submit" class="button secondary">Preguntar</button>
+      <p class="isa-status" role="status" aria-live="polite"></p>
+    </form></section>`;
+}
+
+function isaConversation(turns){
+  if(!turns.length)return '';
+  return `${turns.length>1?`<details class="isa-history"><summary>Mensajes anteriores (${turns.length-1})</summary>
+    <ol class="isa-thread">${turns.slice(0,-1).map(isaTurn).join('')}</ol></details>`:''}
+    <ol class="isa-thread" aria-label="Última respuesta de Isa" start="${turns.length}">${isaTurn(turns.at(-1))}</ol>`;
+}
 
 const annualDian='https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/';
 
@@ -238,7 +332,7 @@ function annualResult(totals){
     ['withholding','Retenciones de tus empleadores','Es lo que te descontaron a título de renta. Es un aporte a la casilla 132.']];
   return `<div class="annual-result"><p>Estos son los datos laborales respaldados por tus certificados.</p>
     ${lines.map(([key,label,why])=>`<div class="annual-result-line"><div><h3>${label}</h3><p>${why}</p></div>
-      <strong>${money(totals[key])}</strong><div class="annual-sources">${annualSources(key)}</div></div>`).join('')}
+      <strong>${money(totals[key])}</strong>${key==='withholding'?isaExplain('retenciones','retenciones'):''}<div class="annual-sources">${annualSources(key)}</div></div>`).join('')}
     <p class="annual-scope">Ya puedes ver qué ingresos y retenciones respaldan tus certificados. Para estimar el impuesto también hacen falta datos de tu situación y tus bienes.</p>
     <div class="annual-secondary">${action('Revisar si me toca declarar',href('mi-anio/calculo'),'primary lime')}
       <a class="mvp-link" href="/api/cases/${snap.case.id}/annual-package" download>Descargar resumen laboral</a></div></div>`;
@@ -322,12 +416,13 @@ function annualTaxResult(tax){
     ${estimate?`<section class="annual-estimate" aria-label="Estimación para una primera declaración con ingresos laborales">
       <h3>${names[estimate.kind]}</h3><strong>${money(estimate.amount)}</strong>
       <p>Antes de sanciones e intereses. ${receipt?'Guardaste un PDF de constancia. La presentación está sin comprobar.':'La declaración sigue sin presentar en Renta Clara.'}</p>
+      ${isaExplain('resultado','saldo estimado')}
     </section>
     <div class="annual-final-action">${annualTaxDownload()}</div>
     <p>De los ingresos restamos los aportes obligatorios y la parte exenta. La tarifa del año se aplica a esa base. Luego se tienen en cuenta las retenciones y el anticipo.</p>
     <dl class="annual-values annual-tax-values">
       ${[['32','Ingresos laborales brutos'],['33','Aportes obligatorios de salud y pensión'],['36','Parte exenta de tus ingresos'],['111','Base para calcular el impuesto'],['129','Impuesto estimado'],['132','Retenciones que ya te descontaron'],['133','Anticipo estimado del siguiente año']].map(([line,label])=>
-        `<div><dt>${label}</dt><dd>${money(estimate.lines[line])}</dd></div>`).join('')}</dl>
+        `<div><dt>${label}</dt><dd>${money(estimate.lines[line])}${line==='132'?isaExplain('retenciones','retenciones'):''}</dd></div>`).join('')}</dl>
       <p class="mvp-status">Los certificados respaldan los ingresos, aportes y retenciones. Los bienes y deudas los informaste tú.</p>
       <div class="annual-sources">${annualSources('gross')}</div>`:
       `${tax.reason?`<p class="mvp-notice">${esc(tax.reason)}</p>`:''}
@@ -430,12 +525,7 @@ function annualPage(parts){
           profile&&profile!=='other'&&!editProfile?`<a class="mvp-link annual-profile-edit" href="${href('mi-anio/perfil')}">Cambiar mi respuesta sobre el trabajo</a>`:''}
       </section>
       <aside class="annual-aside">
-        <section class="annual-guide"><div class="mvp-doc-header">${pictogram('review')}<h2>Pregunta sobre tu caso</h2></div>
-          <form class="mvp-form" data-form="guide-question">
-            <label>Tu pregunta<input name="question" placeholder="${suggestion}" minlength="3" maxlength="300" required></label>
-            <button type="submit" class="button secondary">Preguntar</button>
-            <div class="annual-answer" aria-live="polite"></div>
-          </form></section>
+        ${isaPanel(suggestion)}
         ${bankVisible?`<section class="annual-bank"><h2>Tu banco</h2><p>${bank.comparable?
           (BigInt(bank.difference)?`Hay <strong>${money(bank.difference)}</strong> por aclarar entre el reporte y el certificado.`:'El reporte y el certificado muestran el mismo saldo.'):
           'Puedes comparar el saldo que reportó tu banco con tu certificado bancario.'}</p>
@@ -578,15 +668,15 @@ async function render(focus=true){
   const current=++renderId;
   try{
     const parts=path();
-    if(!session.user){app.innerHTML=auth();renderedRoute=location.hash;if(focus){const title=document.querySelector('.mvp-card h2');title.setAttribute('tabindex','-1');title.focus();}return;}
+    if(!session.user){isaChat=null;app.innerHTML=auth();renderedRoute=location.hash;if(focus){const title=document.querySelector('.mvp-card h2');title.setAttribute('tabindex','-1');title.focus();}return;}
     if(parts[0]!=='caso'){
       cases=(await api('/api/cases')).cases;
       if(current!==renderId)return;
-      snap=null;app.innerHTML=caseList();
+      snap=null;isaChat=null;app.innerHTML=caseList();
     }else{
       const data=await api('/api/cases/'+parts[1]);
       if(current!==renderId)return;
-      snap=data;const view=parts[2]||'inicio';
+      snap=data;syncIsa();const view=parts[2]||'inicio';
       const content={inicio:overview,'mi-anio':()=>annualPage(parts),revisar:review,documentos:documents,resumen:summary,campos:()=>fieldsPage(parts[3])}[view]||overview;
       const owner=isOwner();
       let html=content();
@@ -600,7 +690,45 @@ async function render(focus=true){
     }
     renderedRoute=location.hash;
     if(focus){window.scrollTo(0,0);document.querySelector('h1')?.focus({preventScroll:true});}
-  }catch(error){if(dialog.open)dialog.close();dialog.innerHTML='';snap=null;app.innerHTML=shell(`<h1>No pudimos abrir este espacio.</h1><p class="mvp-error" role="alert">${esc(error.message)}</p><a class="mvp-link" href="#/casos">Volver a mis casos</a>`);}
+  }catch(error){if(dialog.open)dialog.close();dialog.innerHTML='';snap=null;isaChat=null;app.innerHTML=shell(`<h1>No pudimos abrir este espacio.</h1><p class="mvp-error" role="alert">${esc(error.message)}</p><a class="mvp-link" href="#/casos">Volver a mis casos</a>`);}
+}
+
+async function askIsa(form,question,focus){
+  if(!form||form.dataset.pending==='yes'||app.querySelector('#evidence-changed'))return;
+  const chat=syncIsa();
+  if(!chat)return;
+  const panel=form.closest('.annual-guide'),pick=panel.querySelector('#isa-goal');
+  const field=form.elements.question,button=form.querySelector('button[type=submit]');
+  const output=form.querySelector('.isa-status'),input=field.value;
+  const caseId=snap.case.id;
+  form.dataset.pending='yes';
+  button.disabled=true;
+  pick.disabled=true;
+  output.textContent='Isa está preparando la respuesta.';
+  try{
+    const result=await api('/api/cases/'+caseId+'/guide-question',{
+      question,goal:chat.goal,focus,previous_topic:chat.turns.at(-1)?.result.topic,
+    });
+    if(!form.isConnected||chat!==isaChat||path()[1]!==caseId)return;
+    if(JSON.stringify(result.evidence)!==annualStamp(snap.annual)||result.revision!==snap.revision){
+      await refreshEvidence();
+      toast('Tus soportes cambiaron. Vuelve a preguntar con los datos actualizados.');
+      return;
+    }
+    chat.turns.push({question,result});
+    if(chat.turns.length>4)chat.turns.shift();
+    panel.querySelector('.isa-conversation').innerHTML=isaConversation(chat.turns);
+    output.textContent='Isa respondió.';
+    if(!focus&&field.value===input&&input.trim()===question)field.value='';
+  }catch(error){
+    if(!form.isConnected||chat!==isaChat||path()[1]!==caseId)return;
+    if(error.status===409){await refreshEvidence();toast(error.message);}
+    else output.textContent=error.message;
+  }finally{
+    form.dataset.pending='no';
+    button.disabled=false;
+    pick.disabled=false;
+  }
 }
 
 async function uploadFile(kind,file,caseId,form,details={}){
@@ -625,9 +753,12 @@ app.addEventListener('submit',async event=>{
   const form=event.target;if(!form.matches('[data-form]'))return;
   if(form.dataset.pending==='yes'){event.preventDefault();return;}
   const caseId=snap?.case.id, evidenceRevision=snap?.revision,reviewRevision=snap?.review_revision,grantId=snap?.grant_id;
-  event.preventDefault();const type=form.dataset.form,button=event.submitter||form.querySelector('button[type=submit]')||form.querySelector('button:not([type=button])'),old=button.textContent;
+  event.preventDefault();
+  const type=form.dataset.form;
+  if(type==='guide-question'){await askIsa(form,form.elements.question.value.trim());return;}
+  const button=event.submitter||form.querySelector('button[type=submit]')||form.querySelector('button:not([type=button])'),old=button.textContent;
   button.disabled=true;button.textContent=['upload','annual-upload'].includes(type)?'Leyendo el PDF…':
-    type==='annual-exogena'?'Leyendo el Excel…':type==='guide-question'?'Buscando la respuesta…':'Guardando…';
+    type==='annual-exogena'?'Leyendo el Excel…':'Guardando…';
   form.dataset.pending='yes';
   try{
     const values=new FormData(form);
@@ -664,24 +795,6 @@ app.addEventListener('submit',async event=>{
       }]));
       await submitOnce(form,'/api/documents/'+doc.id+'/confirm',{fields,expected_revision:doc.revision_id});
       await advanceAnnual(form,form.dataset.return==='calculo'?'mi-anio/calculo':'mi-anio');
-    }else if(type==='guide-question'){
-      const output=form.querySelector('.annual-answer');
-      output.hidden=false;
-      output.textContent='Estoy revisando los datos de este caso.';
-      const result=await api('/api/cases/'+caseId+'/guide-question',{question:values.get('question')});
-      if(!form.isConnected)return;
-      if(JSON.stringify(result.evidence)!==annualStamp(snap.annual)||result.revision!==snap.revision){
-        await render(false);
-        toast('Tus soportes cambiaron. Vuelve a hacer la pregunta con los datos actualizados.');
-        return;
-      }
-      output.innerHTML=`<small>${result.local_ai?'Tema interpretado con IA local':'Guía del caso'}</small>
-        <p>${esc(result.text)}</p>${result.amount!=null?`<strong>${money(result.amount)}</strong>`:''}
-        <div class="annual-sources">${(result.sources||[]).map((source,i)=>
-          `<button type="button" class="mvp-link quiet-button" data-source="${source.id}" data-key="${source.key}" data-page="${source.page}">${esc(source.label||'Empleo '+(i+1))} · página ${source.page}</button>`).join('')}
-          ${result.spreadsheet?`<a class="mvp-link" href="/api/exogena/${result.spreadsheet.id}/file" download>${esc(result.spreadsheet.cell)} · Excel</a>`:''}</div>
-        ${result.action==='assessment'&&location.hash!==href('mi-anio/calculo')?`<a class="mvp-link" href="${href('mi-anio/calculo')}">Ver qué sigue</a>`:''}
-        ${result.reference?`<a class="mvp-link" href="${esc(result.reference)}" target="_blank" rel="noopener noreferrer">Ver referencia de la DIAN</a>`:''}`;
     }else if(type==='upload'){
       const result=await uploadFile(form.dataset.kind,values.get('file'),caseId,form);form.dataset.dirty='no';toast(result.duplicate?'Ese archivo ya era la versión actual.':'Documento recibido. Ahora confirma los campos.');location.hash='/caso/'+caseId+'/campos/'+result.id;authChannel?.postMessage('evidence');await render();
     }else if(type==='exogena'||type==='annual-exogena'){
@@ -728,6 +841,14 @@ app.addEventListener('submit',async event=>{
 });
 app.addEventListener('input',event=>{const form=event.target.closest('form');if(form&&form.dataset.form!=='guide-question')form.dataset.dirty='yes';});
 app.addEventListener('change',event=>{
+  if(event.target.matches('#isa-goal')){
+    const chat=syncIsa(),goal=event.target.value;
+    if(chat&&Object.hasOwn(isaGoals,goal)){
+      chat.goal=goal;
+      void askIsa(event.target.closest('.annual-guide').querySelector('form'),isaGoals[goal][1]);
+    }
+    return;
+  }
   const form=event.target.closest('form');if(form&&form.dataset.form!=='guide-question')form.dataset.dirty='yes';
   if(event.target.matches('input[name$="_page"]')){
     const source=event.target.closest('.field-box')?.querySelector('[data-source]');
@@ -769,6 +890,25 @@ app.addEventListener('click',async event=>{
   }
   const source=event.target.closest('[data-source]');
   if(source){openSource(source.dataset.source,Number(source.dataset.page)||1,source.dataset.key,source);return;}
+  const explain=event.target.closest('[data-isa-focus]');
+  if(explain){
+    const heading=app.querySelector('#isa-title'),topic=explain.dataset.isaFocus;
+    heading.focus({preventScroll:true});
+    heading.scrollIntoView({block:'nearest'});
+    await askIsa(app.querySelector('.isa-form'),isaQuestions[topic],topic);
+    return;
+  }
+  if(event.target.closest('[data-isa-task]')){
+    const task=app.querySelector('#annual-task-title');
+    task?.focus({preventScroll:true});task?.scrollIntoView({block:'start'});
+    return;
+  }
+  const copy=event.target.closest('[data-isa-copy]');
+  if(copy){
+    try{await navigator.clipboard.writeText(copy.dataset.isaCopy);toast('Pregunta copiada. Tú decides con quién compartirla.');}
+    catch{toast('Selecciona el texto de la pregunta para copiarla.');}
+    return;
+  }
   const button=event.target.closest('[data-action]');if(!button)return;
   try{
     const action=button.dataset.action;
@@ -779,7 +919,7 @@ app.addEventListener('click',async event=>{
       }else await render(false);
     }
     if(action==='logout'){
-      if(app.querySelector('form[data-pending="yes"]'))return toast('Espera a que termine el envío antes de salir.');
+      if(app.querySelector('form[data-pending="yes"]:not([data-form="guide-question"])'))return toast('Espera a que termine el envío antes de salir.');
       if(dirtyForm())return askNavigation('logout',button);
       await logout();
     }
@@ -815,7 +955,7 @@ app.addEventListener('click',async event=>{
 
 let viewer=null;
 async function logout(){
-  await api('/api/auth/logout',{});session={user:null,csrf:null};snap=null;cases=[];dialog.innerHTML='';authChannel?.postMessage('changed');location.hash='/login';await render();
+  await api('/api/auth/logout',{});session={user:null,csrf:null};snap=null;isaChat=null;cases=[];dialog.innerHTML='';authChannel?.postMessage('changed');location.hash='/login';await render();
 }
 function openSource(id,page=1,key,button){
   const doc=snap.versions.find(d=>d.id===id)??snap.annual?.certificates.find(d=>d.id===id)??

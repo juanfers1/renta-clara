@@ -33,7 +33,24 @@ rc_demo_dir=$(mktemp -d /tmp/rc-mi-anio-XXXXXX)
 .venv/bin/python backend/server.py --port 4190 --data-dir "$rc_demo_dir"
 ```
 
-La guía funciona con temas y respuestas fundamentadas en el expediente. Puede interpretar preguntas sobre la Exógena, obligación de declarar, pendientes, salarios, retenciones, banco y resultado. El modo de desarrollo permite usar Qwen local opcionalmente con `--guide-port` y el alias `renta-clara-qwen`. Cuando se activa, el modelo recibe la pregunta para seleccionar el tema. La aplicación arma las respuestas con las cifras vigentes y sus fuentes.
+### Probar a Isa
+
+En el caso sintético, selecciona **Tengo información de la DIAN** para identificar lo que reportó cada empleador y dónde revisarlo. Puedes cambiar a **La revisaré con mi contador** en el mismo expediente y descargar el avance con una pregunta para conversar. Para seguir por tu cuenta, selecciona **La quiero preparar yo**.
+
+En el resultado, usa **Explícame esta cifra** y pregunta «¿Dónde veo esos $800.000?». Puedes abrir el soporte de la retención desde la respuesta. La conversación vive en la pestaña mientras trabajas en el mismo caso y se reinicia si cambia la evidencia.
+
+La guía integrada está disponible con el arranque normal. Para probar la opción generativa, inicia Qwen local con una API compatible con OpenAI ligada a `127.0.0.1`. Indica el puerto y, si el servidor usa otro nombre, el identificador que muestra su lista de modelos.
+
+```sh
+.venv/bin/python backend/server.py --port 4190 --data-dir "$rc_demo_dir" \
+  --guide-port 8915 --guide-model Qwen3.8-27B-oQ4
+```
+
+Para oMLX, el comando de prueba es `omlx serve --model-dir /ruta/a/modelos --host 127.0.0.1 --port 8915 --headless --no-cache`. Con llama-server se puede mantener el alias `renta-clara-qwen` y omitir `--guide-model`. Si tu servidor local exige autenticación, pasa la clave al proceso mediante `RENTA_CLARA_GUIDE_API_KEY`.
+
+**Isa · IA local** indica que Qwen interpretó la consulta y redactó la introducción. La app produce la explicación con los importes, estados y enlaces del expediente. El modelo recibe la pregunta con correos, números y enlaces enmascarados, además del tema anterior y el paso activo. El uso generativo se limita al modo de desarrollo. Si tarda demasiado o la respuesta queda fuera del formato admitido, **Isa · Guía del caso** muestra la explicación integrada.
+
+La sugerida y los borradores de un contador se revisan con orientación y los soportes disponibles. Esta versión lee el Excel de exógena y los certificados compatibles. El trámite oficial se completa en la DIAN.
 
 ## Comprobación de esta versión
 

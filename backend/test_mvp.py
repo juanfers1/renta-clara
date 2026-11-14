@@ -256,6 +256,19 @@ class MVPTests(unittest.TestCase):
         self.assertFalse(reply["local_ai"])
         self.assertEqual(reply["amount"], "200000000")
         self.assertEqual([(s["id"], s["page"]) for s in reply["sources"]], [(doc, 1) for doc in ids])
+        status, reply, _ = self.a.request(route + "/guide-question", {
+            "question": "¿Dónde veo esos $800.000?", "previous_topic": "resultado",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(reply["amount"], "80000000")
+        self.assertEqual([(s["id"], s["page"], s["label"]) for s in reply["sources"]], [(ids[1], 1, "Empleo 2")])
+        status, handoff, _ = self.a.request(route + "/guide-question", {
+            "question": "¿Qué me falta para compartir el avance?", "goal": "contador",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(handoff["next"]["action"], "package")
+        self.assertIn("situación", handoff["handoff"]["question"])
+        self.assertEqual(self.a.request(route)[1]["annual"]["totals"], snap["annual"]["totals"])
         status, report, _ = self.a.request(route + "/annual-report")
         self.assertEqual(status, 200)
         self.assertIn(b"70.000.000 COP", report)
@@ -266,6 +279,7 @@ class MVPTests(unittest.TestCase):
         self.assertEqual(self.b.request(route + "/annual-report")[0], 404)
         self.assertEqual(self.b.request(f"/api/documents/{ids[0]}/page/1")[0], 404)
         self.assertEqual(self.b.request(f"/api/documents/{ids[0]}/file")[0], 404)
+        self.assertEqual(self.b.request(route + "/guide-question", {"question": "Mis retenciones", "goal": "contador"})[0], 404)
 
         first = (ROOT / "samples/empleo-1-sintetico.pdf").read_bytes()
         status, replacement, _ = self.a.upload(case_id, "employment_second", first)
@@ -278,6 +292,47 @@ class MVPTests(unittest.TestCase):
         guided = self.a.request(route)[1]["annual"]
         self.assertIsNone(guided["totals"])
         self.assertIn("mismo NIT", guided["issue"])
+
+    def test_isa_discards_a_model_answer_when_the_certificate_is_replaced(self):
+        started, resume = threading.Event(), threading.Event()
+
+        class PausedGuide:
+            def respond(self, *args):
+                started.set()
+                if not resume.wait(8):
+                    raise AssertionError("The test did not resume the guide.")
+                return "retenciones", "Veamos de dónde salen tus retenciones."
+
+        case = self.a.request("/api/cases", {
+            "identity": "1000000001", "year": "2025", "workflow": "exogena", "label": "Caso sintético de Isa",
+        })[1]
+        route = f"/api/cases/{case['id']}"
+        self.assertEqual(self.a.request(route + "/annual-profile", {"employments": "one"})[0], 200)
+        original = (ROOT / "samples/empleo-1-sintetico.pdf").read_bytes()
+        status, doc, _ = self.a.upload(case["id"], "employment_first", original)
+        self.assertEqual(status, 201)
+        doc = self.a.request(route)[1]["annual"]["certificates"][0]
+        self.assertEqual(self.a.request(f"/api/documents/{doc['id']}/confirm", {"fields": self.fields(doc)})[0], 200)
+        self.server.guide = PausedGuide()
+        question = {"question": "Mis retenciones", "focus": "retenciones"}
+        self.assertEqual(self.b.request(route + "/guide-question", question)[0], 404)
+        self.assertFalse(started.is_set())
+        replacement = (ROOT / "samples/empleo-2-sintetico.pdf").read_bytes()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(self.a.request, route + "/guide-question", question)
+            try:
+                self.assertTrue(started.wait(3))
+                self.assertEqual(self.a.upload(case["id"], "employment_first", replacement)[0], 201)
+            finally:
+                resume.set()
+            status, reply, _ = pending.result(timeout=10)
+        self.assertEqual(status, 409)
+        self.assertIn("soportes cambiaron", reply["error"])
+        status, current, _ = self.a.request(route + "/guide-question", question)
+        self.assertEqual(status, 200)
+        self.assertIn("Confirma los certificados", current["text"])
+        self.assertNotIn("amount", current)
+        self.assertNotIn("sources", current)
 
     def test_annual_intake_estimate_export_and_invalidation_are_case_bound(self):
         from openpyxl import load_workbook
@@ -310,6 +365,13 @@ class MVPTests(unittest.TestCase):
         intake = self.a.request(route)[1]["annual"]["intake"]
         self.assertEqual([(g["name"], g["rows"][0]["cell"]) for g in intake["payroll"]],
                          [("Bosque Ejemplo SAS", "F21"), ("Nube Ejemplo SAS", "F22")])
+        status, guide, _ = self.a.request(route + "/guide-question", {
+            "question": "¿Cómo reviso la declaración sugerida?", "goal": "dian",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual([row["cell"] for row in guide["reports"]], ["Reporte!F21", "Reporte!F22"])
+        self.assertIn("salarios reportados", guide["text"])
+        self.assertNotIn("amount", guide)
         self.assertEqual(self.a.request(route + "/annual-profile", {"employments": "two"})[0], 200)
         for number, slot in enumerate(("employment_first", "employment_second"), 1):
             sample = (ROOT / f"samples/empleo-{number}-sintetico.pdf").read_bytes()

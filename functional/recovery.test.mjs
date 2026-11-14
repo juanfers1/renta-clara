@@ -229,3 +229,16 @@ test('the guided journey offers a handoff when the user is unsure of the employm
   assert.match(empty,/Ir a los soportes/);
   assert.doesNotMatch(empty,/\/annual-package/);
 });
+
+test('Isa preserves the intent within a case and clears earlier turns when evidence or account changes',()=>{
+  const h=harness(async()=>response(200,{}));
+  h.run(`snap={case:{id:'first'},revision:'original',annual:{profile:'one',certificates:[]}};
+    syncIsa();isaChat.goal='contador';isaChat.turns.push({question:'Pregunta del caso'});`);
+  assert.equal(h.run('syncIsa().turns.length'),1);
+  h.run("snap.revision='replacement';syncIsa()");
+  assert.equal(h.run('isaChat.goal'),'contador');
+  assert.equal(h.run('isaChat.turns.length'),0);
+  h.run("isaChat.turns.push({question:'Otra pregunta'});session.user.id='other';syncIsa()");
+  assert.equal(h.run('isaChat.goal'),'preparar');
+  assert.equal(h.run('isaChat.turns.length'),0);
+});

@@ -96,13 +96,37 @@
 .annual-replace {margin-left:16px}
 .annual-aside {display:grid;gap:20px;min-width:0}
 .annual-guide {background:#eaf0e2;border:1px solid var(--line);border-radius:20px;padding:22px;overflow-wrap:anywhere}
-.annual-guide .mvp-doc-header {gap:9px;margin-bottom:13px}
-.annual-guide .mvp-doc-header .icon {width:42px;height:42px}
-.annual-guide .mvp-doc-header h2 {font-size:19px;line-height:1.25}
-.annual-guide .mvp-form {gap:10px}
-.annual-answer:empty,.annual-sources:empty {display:none}
-.annual-answer {border-top:1px solid #bdcdbd;padding-top:14px;margin-top:4px}
-.annual-answer p {margin:4px 0 8px}
+.isa-heading {display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.isa-heading h2 {font-size:24px;line-height:1.15}
+.isa-heading div>span,.isa-mode {color:var(--muted);font-size:13px}
+.isa-avatar {display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:15px 15px 15px 5px;background:var(--forest);color:var(--lime);font-size:22px;font-weight:800}
+.isa-intro {margin:0 0 16px}
+.isa-goal {display:grid;gap:6px;font-size:14px;font-weight:700}
+.isa-goal select {width:100%;min-width:0;min-height:44px;border:1px solid #b5c6b6;background:#fff;color:var(--forest);padding:8px 10px;border-radius:9px;font:inherit}
+.isa-form {gap:9px;margin-top:16px}
+.isa-status {margin:0;font-size:13px;color:var(--muted)}
+.isa-status:empty,.isa-conversation:empty,.annual-sources:empty,.isa-links:empty {display:none}
+.isa-conversation {margin-top:16px}
+.isa-history summary {display:list-item;align-content:center;min-height:44px;font-size:14px;color:var(--action);cursor:pointer}
+.isa-history[open] {margin-bottom:12px}
+.isa-thread {display:grid;gap:12px;list-style:none;margin:0;padding:0}
+.isa-turn {min-width:0}
+.isa-question {font-size:14px;font-weight:750;text-align:right;margin:0 0 7px;padding:8px 10px;background:#dbe8d4;border-radius:12px 12px 4px 12px}
+.isa-answer {background:#fff;border:1px solid var(--line);border-radius:4px 12px 12px 12px;padding:13px}
+.isa-answer p {margin:5px 0 8px;font-size:15px}
+.isa-amount {display:block;font-size:23px;font-variant-numeric:tabular-nums;margin-bottom:6px}
+.isa-facts {border-top:1px solid var(--line);margin:8px 0;padding-top:8px;display:grid;gap:5px;font-size:13px}
+.isa-facts div {display:flex;justify-content:space-between;gap:5px 10px;flex-wrap:wrap}
+.isa-facts dd {margin:0;font-weight:750;font-variant-numeric:tabular-nums}
+.isa-links,.isa-sources {display:grid;justify-items:start}
+.isa-links .mvp-link,.isa-sources .mvp-link,.isa-explain,.isa-handoff button {min-height:44px;text-align:left;font-size:14px}
+.isa-handoff {border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.isa-explain {white-space:normal}
+.annual-estimate .isa-explain {color:#e8f4e7}
+.annual-estimate .isa-explain:hover {color:var(--forest);background:var(--lime)}
+.annual-estimate .isa-explain:focus-visible {outline-color:var(--lime)}
+.annual-tax-values dd:has(.isa-explain) {display:grid;justify-items:end}
+.annual-task h2,.isa-heading h2 {scroll-margin-top:12px}
 .annual-bank {padding:0 4px}
 .annual-bank h2 {font-size:18px;margin-bottom:8px}
 .annual-bank p {margin:0}
@@ -116,7 +140,7 @@
 .annual-result-line {padding:16px 0 6px;border-top:1px solid var(--line)}
 .annual-result-line h3 {font-size:17px}
 .annual-result-line p {color:var(--muted);margin:4px 0}
-.annual-result-line>strong,.annual-answer>strong {display:block;font-size:24px;font-variant-numeric:tabular-nums}
+.annual-result-line>strong {display:block;font-size:24px;font-variant-numeric:tabular-nums}
 .annual-sources {display:flex;flex-wrap:wrap;column-gap:14px}
 .annual-sources .mvp-link {font-size:14px;text-align:left}
 .annual-scope {background:#edf3e4;border-radius:10px;padding:12px 14px}
