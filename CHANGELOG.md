@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- **Isa.** Asistente en Mi año para explicar una cifra con su soporte, orientar la revisión con la DIAN o preparar el avance para el contador. La demo admite Qwen local con respaldo de la guía integrada.
+
 ## v0.8.0 · 2026-11-14
 
 Primera base versionada en GitHub, a partir de la demo v8.
