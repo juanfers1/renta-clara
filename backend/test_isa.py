@@ -75,6 +75,72 @@ class ConversationTests(unittest.TestCase):
         self.assertNotIn("next", reply)
         self.assertNotIn("breakdown", reply)
 
+    def snapshot_with_report(self, *rows):
+        snap = self.snapshot()
+        snap["case"] = {"year": "2025"}
+        report = {"id": "reporte-sintetico", "extracted": {
+            "anio": "2025", "titular_coincide": True, "registros": [
+                {"detalle": detail, "reportante": name, "valor": amount,
+                 "fuente": {"hoja": "Reporte", "valor": cell, "fila": int(cell[1:])}}
+                for detail, name, amount, cell in rows
+            ],
+        }}
+        snap["exogena_reports"] = [report]
+        snap["annual"]["intake"] = annual.exogena_preview(snap["case"], report)
+        return snap
+
+    def test_isa_traces_amounts_only_reported_in_exogena_and_retains_the_cell_in_followups(self):
+        rows = (
+            ("Monto total de facturación electrónica susceptible de beneficio", "Fuente sintética", "10000000", "F23"),
+            ("Total patrimonio bruto declarado en el año anterior", "Reporte sintético", "85000000", "F24"),
+            ("Cuentas por pagar de clientes", "Comercio ficticio SAS", "1490000.25", "F25"),
+            ("Pagos por salarios", "Bosque Ejemplo SAS", "38400000", "F26"),
+        )
+        snap = self.snapshot_with_report(*rows)
+        for row, value, cents in zip(rows, ("10.000.000", "85.000.000", "1.490.000,25", "38.400.000"),
+                                     ("1000000000", "8500000000", "149000025", "3840000000")):
+            with self.subTest(detail=row[0]):
+                prompt = f"¿De dónde salen los ${value}?"
+                reply = isa.answer(snap, "otra", "preparar", prompt)
+                self.assertEqual(reply["topic"], "exogena")
+                self.assertEqual(reply["amount"], cents)
+                self.assertIn("por confirmar", reply["text"])
+                self.assertEqual(reply["reports"], [{"id": "reporte-sintetico", "name": row[1], "detail": row[0],
+                                                     "cell": f"Reporte!{row[3]}", "amount": cents}])
+                self.assertNotIn("sources", reply)
+                followup = "¿En qué celda?"
+                topic = isa.select_topic(followup, "preparar", None, reply["topic"])
+                continued = isa.answer(snap, topic, "preparar", followup, previous_amount=reply["amount"])
+                self.assertEqual(continued["reports"], reply["reports"])
+
+        unknown = isa.answer(snap, "exogena", "preparar", "¿De dónde salen $999.999 en la Exógena?")
+        self.assertTrue(unknown["clarification"])
+        self.assertNotIn("amount", unknown)
+        self.assertNotIn("reports", unknown)
+
+    def test_repeated_exogena_amount_requires_a_cell_and_incompatible_reports_are_excluded(self):
+        snap = self.snapshot_with_report(
+            ("Cuentas por pagar de clientes", "Comercio Norte", "10000000", "F23"),
+            ("Total patrimonio bruto declarado en el año anterior", "Fuente Sur", "10000000", "F24"),
+        )
+        duplicate = isa.answer(snap, "exogena", "preparar", "¿De dónde salen $10.000.000?")
+        self.assertTrue(duplicate["clarification"])
+        self.assertNotIn("amount", duplicate)
+        self.assertEqual([row["cell"] for row in duplicate["reports"]], ["Reporte!F23", "Reporte!F24"])
+        resolved = isa.answer(snap, "otra", "preparar", "¿La celda F24 con $10.000.000?")
+        self.assertEqual(resolved["amount"], "1000000000")
+        self.assertEqual([row["name"] for row in resolved["reports"]], ["Fuente Sur"])
+        mismatch = isa.answer(snap, "otra", "preparar", "¿La celda F20 con $10.000.000?")
+        self.assertTrue(mismatch["clarification"])
+        self.assertNotIn("reports", mismatch)
+
+        current_report = snap["exogena_reports"][0]
+        current_report["extracted"]["titular_coincide"] = False
+        snap["annual"]["intake"] = annual.exogena_preview(snap["case"], current_report)
+        incompatible = isa.answer(snap, "exogena", "preparar", "¿De dónde salen $10.000.000?")
+        self.assertTrue(incompatible["clarification"])
+        self.assertNotIn("reports", incompatible)
+
     def test_year_and_form_numbers_do_not_select_a_money_amount(self):
         self.assertEqual(isa.AMOUNT.findall("¿Por qué en 2025? ¿Formulario 210?"), [])
         self.assertEqual(isa.options({"question": "¿Qué sigue?"})[-2:], (None, None))

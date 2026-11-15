@@ -397,6 +397,58 @@ class MVPTests(unittest.TestCase):
         self.assertNotIn("amount", current)
         self.assertNotIn("sources", current)
 
+    def test_isa_exogena_amount_links_to_current_workbook_and_stays_private(self):
+        from openpyxl import load_workbook
+
+        status, case, _ = self.a.request("/api/cases", {
+            "identity": "1000000001", "year": "2025", "label": "Caso sintético de Exógena", "workflow": "exogena",
+        })
+        self.assertEqual(status, 201)
+        route = f"/api/cases/{case['id']}"
+
+        def upload(amount, previous=None):
+            workbook = load_workbook(ROOT / "samples/exogena-mi-anio-sintetica.xlsx")
+            sheet = workbook["Reporte"]
+            sheet["B23"], sheet["E23"], sheet["F23"] = (
+                "Comercio de prueba", "Monto total de facturación electrónica susceptible de beneficio", amount,
+            )
+            output = io.BytesIO()
+            workbook.save(output)
+            raw = output.getvalue()
+            status, result, _ = self.a.request(route + "/exogena", {
+                "save": True, "match_case": True, "expected_report_id": previous, "name": "exogena-prueba.xlsx",
+                "base64": base64.b64encode(raw).decode(),
+            })
+            self.assertEqual(status, 201, result)
+            return result["id"], raw
+
+        first_id, original = upload(10_000_000)
+        question = {"question": "¿Qué significan los $10.000.000 de facturación electrónica?"}
+        status, reply, _ = self.a.request(route + "/guide-question", question)
+        self.assertEqual(status, 200)
+        self.assertEqual(reply["amount"], "1000000000")
+        self.assertEqual([(row["id"], row["name"], row["cell"]) for row in reply["reports"]],
+                         [(first_id, "Comercio de prueba", "Reporte!F23")])
+        source_url = f"/api/exogena/{first_id}/file"
+        status, downloaded, _ = self.a.request(source_url)
+        self.assertEqual((status, downloaded), (200, original))
+        self.assertEqual(self.b.request(source_url)[0], 404)
+        self.assertEqual(self.b.request(route + "/guide-question", question)[0], 404)
+
+        second_id, _ = upload(12_000_000, previous=first_id)
+        status, stale, _ = self.a.request(route + "/guide-question", {
+            "question": "¿En qué celda?", "previous_topic": reply["topic"], "previous_amount": reply["amount"],
+        })
+        self.assertEqual(status, 200)
+        self.assertNotEqual(stale["revision"], reply["revision"])
+        self.assertTrue(stale["clarification"])
+        self.assertNotIn("reports", stale)
+        status, current, _ = self.a.request(route + "/guide-question", {
+            "question": "¿Los $12.000.000 de la Exógena?",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(current["reports"][0]["id"], second_id)
+
     def test_annual_intake_estimate_export_and_invalidation_are_case_bound(self):
         from openpyxl import load_workbook
 

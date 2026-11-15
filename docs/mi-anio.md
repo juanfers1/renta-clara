@@ -44,6 +44,8 @@ Puedes continuar con «No entiendo» o **Explícamelo más fácil**. Isa vuelve 
 
 Para comprobarlo con las muestras, pregunta por los **$2.000.000** del resultado y después por los **$800.000** del segundo empleo. La primera respuesta conserva el desglose de la estimación y la segunda señala el segundo certificado. «No entiendo» debe mantener esa retención y su página. «¿Y esos $999.999?» debe pedir que aclares la cifra. Antes de completar ambos certificados, «¿Qué datos me falta revisar?» debe nombrar el certificado que falta cargar o confirmar y llevarte a ese paso.
 
+Justo después de cargar el Excel sintético, pregunta «¿De dónde salen los $38.400.000?». Isa muestra **Reportado · por confirmar**, el concepto, Bosque Ejemplo SAS y un enlace al Excel vigente con la referencia **Reporte!F21**. Puedes continuar con «¿En qué celda?». Si varias filas tienen el mismo importe, incluye el valor y la celda en tu pregunta para elegir la fila.
+
 La guía integrada (**Isa · Guía del caso**) está activa por defecto con el arranque normal y **basta para desarrollar, probar la app y ejecutar todas las pruebas**: no hace falta GPU ni modelo local para contribuir.
 
 #### Opción con Qwen local (opcional, no necesaria para contribuir)

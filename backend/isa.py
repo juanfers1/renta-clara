@@ -4,6 +4,7 @@ import re
 import threading
 import urllib.request
 from decimal import Decimal
+from itertools import islice
 
 import annual
 import isa_context
@@ -12,7 +13,8 @@ GOALS = ("preparar", "contador", "dian")
 TOPICS = (*annual.TOPICS, "otra")
 FOCUS_TOPICS = ("resultado", "retenciones")
 SIMPLE = re.compile(r"\b(?:no (?:lo )?entiendo|mas (?:facil|sencillo|simple)|en palabras simples|explicamelo|explica de nuevo)\b")
-FOLLOW_UP = re.compile(r"\b(?:eso|esa|ese|esos|esas|de donde|en que (?:pagina|documento|soporte)|por que|como asi)\b")
+FOLLOW_UP = re.compile(r"\b(?:eso|esa|ese|esos|esas|de donde|en que (?:pagina|documento|soporte|celda)|quien lo reporto|por que|como asi)\b")
+EXOGENA_CELL = re.compile(r"\b(?:Reporte!|celda\s+)([A-Z]{1,2}[1-9]\d{0,4})\b", re.I)
 AMOUNT = re.compile(r"(?<![\w.,])(?:\$\s*\d+(?:\.\d{3})*|\d{1,3}(?:\.\d{3})+|\d{5,})(?:,\d{2})?(?![\w.,])")
 PRIVATE_TEXT = re.compile(r"(?:https?://|www\.)\S+|\S+@\S+|\d(?:[\d., -]*\d)?", re.I)
 # Generative wording can introduce the explanation, but must never presuppose case
@@ -89,6 +91,44 @@ def select_topic(question, goal, focus, previous, year="2025"):
     return topic
 
 
+def reported_amount_reply(snap, amount, question, simplified, report_question=False):
+    # Keep the reply proportional even when an amount appears in many rows.
+    matches = annual.exogena_amount_sources(snap, amount)
+    cells = {f"Reporte!{cell.upper()}" for cell in EXOGENA_CELL.findall(question)}
+    rows = list(islice((row for row in matches if not cells or row["cell"] in cells), 5))
+    if not rows and not report_question:
+        return None
+    result = {"topic": "exogena", "local_ai": False, "revision": snap["revision"],
+              "evidence": annual.evidence_stamp(snap)}
+    if not rows:
+        result.update(
+            clarification=True,
+            text=("No pude identificar ese importe en la celda indicada del Excel vigente. Revisa la celda y el valor."
+                  if cells else
+                  "No pude identificar ese importe en la Exógena vigente de tu caso. Revisa el Excel e indica el concepto o la celda."),
+        )
+        return result
+    result["reports"] = rows[:4]
+    if len(rows) == 1:
+        result.update(
+            amount=amount,
+            text=("Esta cifra salió del Excel de Exógena. Compárala con el soporte del reportante."
+                  if simplified else
+                  "Encontré esta cifra en el Excel de Exógena de tu caso. Está por confirmar con tus soportes."),
+        )
+        if simplified:
+            result["simplified"] = True
+    else:
+        result.update(
+            clarification=True,
+            text=("Ese importe aparece en varias filas de la Exógena. "
+                  "¿Cuál quieres revisar? Escribe el importe junto con la celda."),
+        )
+        if len(rows) > 4:
+            result["text"] += " Aquí puedes ver las primeras cuatro coincidencias y consultar el Excel completo."
+    return result
+
+
 def answer(snap, topic, goal, question, orientation=None, previous_amount=None, previous_guidance=None):
     """Build Isa's grounded reply combining case facts, DIAN knowledge citations, and next steps."""
     ctx = isa_context.case_context(snap)
@@ -119,6 +159,10 @@ def answer(snap, topic, goal, question, orientation=None, previous_amount=None, 
     # A browser-provided amount is only a hint. Resolve it against current evidence.
     if not asked and contextual and previous_amount and not concept_hit and (SIMPLE.search(annual.plain(question)) or FOLLOW_UP.search(annual.plain(question))):
         asked = {previous_amount}
+    simple_requested = bool(SIMPLE.search(annual.plain(question)))
+    report_question = topic == "exogena" or re.search(annual.TOPICS["exogena"], annual.plain(question)) or EXOGENA_CELL.search(question)
+    if report_question and len(asked) == 1:
+        return reported_amount_reply(snap, next(iter(asked)), question, simple_requested, report_question=True)
     breakdown_item = None
     ambiguous_with_breakdown = False
     if topic == "resultado" and asked and result.get("amount") not in asked:
@@ -169,18 +213,22 @@ def answer(snap, topic, goal, question, orientation=None, previous_amount=None, 
         result.update(text=f"Este importe corresponde a {concept} en el certificado laboral que confirmaste. Puedes abrir su página.",
                       amount=matches[0]["amount"], sources=matches)
     elif asked and (len(asked) > 1 or result.get("amount") not in asked):
+        if not matches and len(asked) == 1:
+            reply = reported_amount_reply(snap, next(iter(asked)), question, simple_requested)
+            if reply:
+                return reply
         result.pop("amount", None)
         result["text"] = ("Hay más de un certificado con ese importe. Abre los soportes para identificar a cuál te refieres."
                           if len(matches) > 1 else "No pude identificar esa cifra en esta respuesta con los datos confirmados. Indica si hablas del saldo, los salarios o las retenciones, o abre el soporte para ubicarla.")
         result["clarification"] = True
         result.pop("orientation", None)
         result.pop("breakdown", None)
+        result.pop("reports", None)
         result["facts"] = isa_context.fact_cards(ctx, topic)[:2]
         return result
 
     guidance_match = isa_context.match_knowledge(library, question, topic, ctx) if library else None
     concept_mode = isa_context.is_concept_query(question, asked, None if not asked else "amount", topic, guidance_match)
-    simple_requested = bool(SIMPLE.search(annual.plain(question)))
     followup_requested = simple_requested or bool(FOLLOW_UP.search(annual.plain(question)))
     prev_entry = isa_context.find_entry(library, previous_guidance) if (library and not unreviewed_year) else None
     if not result.get("clarification") and not asked and not guidance_match and prev_entry and contextual and followup_requested:
