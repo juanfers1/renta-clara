@@ -607,22 +607,22 @@ function signCheck(draft,annual){
   const guideLines=eligible&&annual.tax?.draft_guide?.status==='ready'?Object.fromEntries((annual.tax.draft_guide.lines??[]).map(item=>[item.casilla,item])):null;
   const signed=(kind,amount)=>kind==='a_favor'?-BigInt(amount):BigInt(amount);
   const guideBalance=()=>{
-    if(!guideLines?.['129']?.value||!guideLines?.['132']?.value)return null;
-    const tax=BigInt(guideLines['129'].value),wh=BigInt(guideLines['132'].value),prior=BigInt(guideLines['131']?.value??0);
-    return tax-wh-prior;
+    if(guideLines?.['129']?.value==null||guideLines?.['132']?.value==null||guideLines?.['133']?.value==null)return null;
+    const tax=BigInt(guideLines['129'].value),advance=BigInt(guideLines['133'].value),wh=BigInt(guideLines['132'].value),prior=BigInt(guideLines['131']?.value??0);
+    return tax+advance-wh-prior;
   };
   const facts=annual.tax?.facts??{},intake=annual.intake??{},signals=intake.signals??{},topes=intake.topes??{};
   const assetsRef=facts.assets??topes.assets??signals.prior_assets??null;
   const assetsSource=facts.assets!=null?'confirmed':topes.assets!=null?'tope':signals.prior_assets!=null?'prior':null;
-  const debtsRef=facts.debts??signals.debts??null;
-  const debtsSource=facts.debts!=null?'confirmed':signals.debts!=null?'exogena':null;
+  const debtsRef=facts.debts??null;
+  const debtsSource=facts.debts!=null?'confirmed':null;
   const supported={
     gross:total(perDoc.gross),contributions:total(perDoc.contributions),withholding:total(perDoc.withholding),
     balance:estimate?signed(estimate.kind,estimate.amount):guideBalance(),
     assets:assetsRef!=null?BigInt(assetsRef):null,
     debts:debtsRef!=null?BigInt(debtsRef):null,
-    non_labor:eligible?0n:null,
-    non_labor_costs:eligible?0n:null,
+    non_labor:null,
+    non_labor_costs:null,
     prior_refund:signals.prior_refund!=null?BigInt(signals.prior_refund):null,
   };
   const rows=(intake.payroll??[]).flatMap(group=>group.rows);
@@ -631,7 +631,7 @@ function signCheck(draft,annual){
     const raw=draft.values[key],value=raw==null?null:key==='balance'?signed(draft.values.balance_kind,raw):BigInt(raw);
     const base=supported[key];
     const isNonLabor=key==='non_labor'||key==='non_labor_costs';
-    let status=value===null?'sin_dato':isNonLabor&&value>0n?'alerta':base===null?'sin_soporte':value===base||nearDianThousand(value,base)?'coincide':'difiere';
+    let status=value===null?'sin_dato':isNonLabor?(value>0n?'alerta':'sin_novedad'):base===null?'sin_soporte':value===base||nearDianThousand(value,base)?'coincide':'difiere';
     const line={key,casilla,label,meaning,optional,draft:value,supported:base,delta:null,missing:null,
       rounded:status==='coincide'&&value!==null&&base!==null&&value!==base,
       double_sum:false,patrimony_drop:false,prior_refund_explained:false,
@@ -695,12 +695,12 @@ function signCheck(draft,annual){
     questions.push(`La casilla 77 resta ${money(by.non_labor_costs.draft)} en costos y deducciones no laborales. ¿Todos tienen factura electrónica o documento soporte y cumplimiento de bancarización (art. 771-5 E.T.)?`);
   }
   if(by.assets.patrimony_drop){
-    questions.push(`El patrimonio bruto (casilla 29) aparece en ${money(by.assets.draft)}, por debajo de mi referencia (${money(by.assets.supported)}). ¿Faltó algún saldo o hubo retiros/ventas que explicar si la DIAN pregunta?`);
+    questions.push(`El patrimonio bruto (casilla 29) aparece en ${money(by.assets.draft)}, por debajo de mi referencia (${money(by.assets.supported)}). ¿Faltó algún saldo o hubo retiros/ventas para respaldar la variación?`);
   }else if(by.assets.status==='difiere'&&by.assets.delta!==null){
     questions.push(`En el borrador ${names.assets} es ${money(by.assets.draft)} frente a ${money(by.assets.supported)} de referencia. ¿Qué bienes o saldos se incluyeron?`);
   }
   if(by.debts.status==='difiere'&&by.debts.delta!==null){
-    questions.push(`En el borrador ${names.debts} es ${money(by.debts.draft)} frente a ${money(by.debts.supported)} de referencia. ¿Qué saldo certificado a 31 de diciembre se tomó?`);
+    questions.push(`En el borrador ${names.debts} son ${money(by.debts.draft)} frente a ${money(by.debts.supported)} de referencia. ¿Qué saldo certificado a 31 de diciembre se tomó?`);
   }
   signFacts.filter(([id])=>draft.facts.includes(id)).forEach(([, ,question])=>questions.push(question));
   const comparedLines=allLines.filter(line=>line.draft!==null&&['coincide','difiere'].includes(line.status));
@@ -765,7 +765,7 @@ function signResult(draft){
   const result=signCheck(draft,snap.annual),{counts}=result;
   const visibleLines=[...result.lines,...result.optionalLines.filter(line=>line.draft!==null)];
   const show=(line,value)=>line.key==='balance'?money(value<0n?-value:value)+(value<0n?' a favor':value>0n?' a pagar':''):money(value);
-  const badge={coincide:['sign-ok','Coincide'],difiere:['sign-diff','No coincide'],alerta:['sign-diff','Requiere revisión'],sin_soporte:['sign-none','Sin soporte para comparar'],sin_dato:['sign-none','No la escribiste']};
+  const badge={coincide:['sign-ok','Coincide'],difiere:['sign-diff','No coincide'],alerta:['sign-diff','Requiere revisión'],sin_novedad:['sign-none','En cero'],sin_soporte:['sign-none','Sin soporte para comparar'],sin_dato:['sign-none','No la escribiste']};
   const summary=[counts.coincide?`${counts.coincide} ${counts.coincide===1?'cifra coincide':'cifras coinciden'}`:'',
     counts.difiere?`${counts.difiere} no ${counts.difiere===1?'coincide':'coinciden'}`:'',
     counts.alerta?`${counts.alerta} ${counts.alerta===1?'casilla requiere revisión':'casillas requieren revisión'}`:'',
@@ -776,13 +776,13 @@ function signResult(draft){
     if(line.key==='assets')return line.sourceKind==='confirmed'?'Patrimonio confirmado':'Referencia Exógena / anterior';
     if(line.key==='debts')return line.sourceKind==='confirmed'?'Deudas confirmadas':'Reportado en Exógena';
     if(line.key==='prior_refund')return 'Reportado en Exógena';
-    if(line.key==='non_labor'||line.key==='non_labor_costs')return 'En tus certificados F220';
+    if(line.key==='non_labor'||line.key==='non_labor_costs')return 'Alcance de tus F220';
     return 'En tus certificados';
   };
   const lineHint=line=>{
     if(line.rounded)return 'La diferencia menor a $ 1.000 corresponde al redondeo legal a miles de la DIAN (art. 577 E.T.).';
-    if(line.double_sum)return 'La diferencia coincide exactamente con tus aportes obligatorios de salud y pensión (casilla 33). El total del Formulario 220 ya suele venir bruto; revisa si los sumaron encima del bruto.';
-    if(line.patrimony_drop)return 'Baja de forma marcada frente a tu referencia. Si no vendiste bienes ni retiraste saldos, verifica que no falte patrimonio: una caída fuerte suele activar revisión DIAN.';
+    if(line.double_sum)return 'La diferencia coincide exactamente con tus aportes obligatorios de salud y pensión (casilla 33). Verifica en la página del Formulario 220 que no se hayan sumado encima del total de ingresos brutos.';
+    if(line.patrimony_drop)return 'Baja de forma marcada frente a tu referencia. Si no vendiste bienes ni retiraste saldos, verifica en tus extractos y soportes al 31 de diciembre que no falte patrimonio antes de presentar.';
     if(line.key==='non_labor'&&line.status==='alerta')return 'Declara ingresos fuera de tus certificados laborales (F220). Pide el detalle exacto de qué ventas o ingresos lo componen.';
     if(line.key==='non_labor_costs'&&line.status==='alerta')return 'Incluye costos y gastos no laborales. Deben tener relación de causalidad, factura electrónica o documento soporte y pago bancarizado.';
     if(line.status!=='difiere')return '';
@@ -807,7 +807,7 @@ function signResult(draft){
         <span class="sign-badge">${badgeLabel}</span></div>
         <p class="mvp-status">${line.meaning}${line.casilla?' Casilla '+line.casilla+'.':''}</p>
         <dl class="annual-values"><div><dt>En el borrador</dt><dd>${line.draft===null?'Sin dato':show(line,line.draft)}</dd></div>
-          <div><dt>${originLabel(line)}</dt><dd>${line.supported===null?'Sin dato':show(line,line.supported)}</dd></div>
+          <div><dt>${originLabel(line)}</dt><dd>${line.supported===null?((line.key==='non_labor'||line.key==='non_labor_costs')?'Solo ingresos laborales':'Sin dato'):show(line,line.supported)}</dd></div>
           ${line.reported!==null?`<div><dt>Salarios reportados a la DIAN</dt><dd>${money(line.reported)}</dd></div>`:''}</dl>
         ${hint?`<p class="sign-hint">${hint}</p>`:''}
         ${sourceKey[line.key]?`<div class="annual-sources">${annualSources(sourceKey[line.key])}</div>`:''}</li>`;}).join('')}</ul>

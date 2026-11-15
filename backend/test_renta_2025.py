@@ -101,7 +101,7 @@ class Renta2025Tests(unittest.TestCase):
             "payroll": [{"nit": "900111222", "name": "Empresa Ejemplo", "rows": [{"value": "12500397", "cents": "1250039700", "cell": "F36"}]}],
             "additional": [],
             "topes": {"gross": "1450039700", "deposits": "15500000000"},
-            "signals": {"prior_assets": "9500000000", "prior_refund": "1500000", "debts": "420088700", "electronic_benefit": "1500000000"},
+            "signals": {"prior_assets": "9500000000", "prior_refund": "1500000", "third_party_payables": "420088700", "electronic_benefit": "1500000000"},
             "bank_rows": 1,
         }
         certs = [{"extracted": {}, "confirmed": {"issuer_nit": {"value": "900111222"}, "wages": {"value": "1250000000"}, "gross": {"value": "1450000000"}}}]
@@ -133,9 +133,18 @@ class Renta2025Tests(unittest.TestCase):
             "payroll": [],
             "additional": [{"detail": "Rendimientos financieros", "cell": "F25"}],
             "topes": {"gross": "2400000000", "deposits": "9500000000"},
-            "signals": {"prior_assets": "8500000000", "prior_refund": "1500000", "debts": "320000000", "electronic_benefit": "1000000000"},
+            "signals": {"prior_assets": "8500000000", "prior_refund": "1500000", "third_party_payables": "320000000", "electronic_benefit": "1000000000"},
             "bank_rows": 1,
         }
+        # Cuentas por pagar reportadas por terceros en Exógena nunca se asumen como deuda confirmada.
+        preview = annual.exogena_preview({"workflow": "exogena", "year": "2025"}, {
+            "id": "r_exp", "extracted": {"titular_coincide": True, "anio": "2025", "registros": [
+                {"detalle": "Cuentas por pagar de clientes (Concepto: 1009)", "valor": "3200000", "fuente": {"fila": 17, "valor": "F17"}}
+            ]}
+        })
+        self.assertEqual(preview["signals"].get("third_party_payables"), "320000000")
+        self.assertNotIn("debts", preview["signals"])
+
         partial_cert = [{"extracted": {}, "confirmed": {"issuer_nit": {"value": "900111222"}, "wages": {"value": "2000000000"}, "gross": {"value": "2400000000"}}}]
         missing_guide = tax.project(facts, partial_cert, {"wages": "2000000000"}, [], intake=intake)["draft_guide"]
         self.assertEqual(missing_guide["status"], "needs_cert_fields")
@@ -158,16 +167,44 @@ class Renta2025Tests(unittest.TestCase):
         draft = projected["draft_guide"]
         self.assertEqual(draft["status"], "ready")
         by_line = {item["casilla"]: item for item in draft["lines"]}
-        self.assertEqual(by_line["29"]["value"], "8500000000")
-        self.assertEqual(by_line["30"]["value"], "320000000")
-        self.assertEqual(by_line["31"]["value"], "8180000000")
+        # Campo vacío sigue pendiente: ni patrimonio previo, ni $ 0 base ni anticipo posterior se rellenan sin confirmar.
+        self.assertIsNone(by_line["29"]["value"])
+        self.assertIn("85.000.000", by_line["29"]["note"])
+        self.assertIsNone(by_line["30"]["value"])
+        self.assertIn("3.200.000", by_line["30"]["note"])
+        self.assertIsNone(by_line["31"]["value"])
+        self.assertIsNone(by_line["133"]["value"])
+        self.assertIn("50 %", by_line["133"]["note"])
         self.assertEqual(by_line["32"]["value"], "2400000000")
         self.assertEqual(by_line["33"]["value"], "160000000")
         self.assertEqual(by_line["129"]["value"], "0")
         self.assertEqual(by_line["131"]["value"], "1500000")
         self.assertEqual(by_line["132"]["value"], "50000000")
+
+        confirmed_projected = tax.project(
+            {**facts, "first": "yes", "assets": "9000000000", "debts": "1200000000"},
+            [{**full_cert[0], "confirmed": {**full_cert[0]["confirmed"], "gross": {"value": "12000000000", "page": 1}, "withholding": {"value": "100000000", "page": 1}}}],
+            {"wages": "12000000000", "withholding": "100000000"}, [], intake=intake,
+        )
+        confirmed_lines = {item["casilla"]: item for item in confirmed_projected["draft_guide"]["lines"]}
+        self.assertEqual(confirmed_lines["29"]["value"], "9000000000")
+        self.assertEqual(confirmed_lines["30"]["value"], "1200000000")
+        self.assertEqual(confirmed_lines["31"]["value"], "7800000000")
+        self.assertIsNotNone(confirmed_lines["133"]["value"])
+
+        repeat_taxed = tax.project(
+            {**facts, "first": "no"},
+            [{**full_cert[0], "confirmed": {**full_cert[0]["confirmed"], "gross": {"value": "12000000000", "page": 1}, "withholding": {"value": "100000000", "page": 1}}}],
+            {"wages": "12000000000", "withholding": "100000000"}, [], intake=intake,
+        )
+        repeat_lines = {item["casilla"]: item for item in repeat_taxed["draft_guide"]["lines"]}
+        self.assertNotEqual(repeat_lines["129"]["value"], "0")
+        self.assertIsNone(repeat_lines["133"]["value"])
+
         adj_by_casilla = {item["casillas"]: item for item in draft["adjustments"]}
         self.assertEqual(adj_by_casilla["28"]["value"], "10000000")
+        self.assertEqual(adj_by_casilla["28"]["base"], "1000000000")
+        self.assertIn("299", adj_by_casilla["28"]["detail"])
         self.assertIn("58 / 59", adj_by_casilla)
         self.assertIn("32 vs. 112–115", adj_by_casilla)
 

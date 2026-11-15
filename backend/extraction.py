@@ -106,6 +106,8 @@ def normalize(key, value):
     return value
 
 
+# Casillas del Formulario 210 (DIAN Res. 000044 de 2024 / Res. Única 000227 de 2025, arts. 1.2.2.12–1.2.2.13; instructivo 2026).
+# Las coordenadas (y_top, x1_anchor) corresponden al formato Carta estándar MUISCA (612x792 pt).
 F210_CELLS = {
     "29": ("assets", 192.2, 252.0),
     "30": ("debts", 192.2, 411.0),

@@ -6,6 +6,9 @@ from extraction import cents
 
 UVT = 49_799 * 100
 STATUTE = "https://normograma.dian.gov.co/dian/compilacion/docs/estatuto_tributario.htm"
+FORM_210 = "https://www.dian.gov.co/atencionciudadano/formulariosinstructivos/Formularios/2026/Formulario_210_2026.pdf"
+FORM_210_RESOLUTION = "https://normograma.dian.gov.co/dian/compilacion/docs/resolucion_dian_0044_2024.htm"
+RESOLUTION_UNICA_227 = "https://normograma.dian.gov.co/dian/compilacion/docs/resolucion_dian_0227_2025.htm"
 THRESHOLDS = "https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/todo-lo-que-usted-debe-saber-sobre-renta/"
 FILING = "https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/como-hacer-su-declaracion/"
 
@@ -193,7 +196,7 @@ STEP_GUIDANCE = {
         "key": "debts",
         "kind": "por_confirmar",
         "title": "Falta confirmar tus deudas al 31 de diciembre",
-        "where": "Consulta el certificado tributario 2025 o el extracto de diciembre de tus créditos, préstamos, hipotecas o tarjetas de crédito para ver el saldo pendiente al cierre del año (también suelen aparecer reportes de deudas en tu Exógena).",
+        "where": "Consulta el certificado tributario 2025 o el extracto de diciembre de tus créditos, préstamos, hipotecas o tarjetas de crédito para ver el saldo pendiente al cierre del año (si un tercero reportó saldos en tu Exógena, verifica también allí quién es el acreedor).",
         "action": "Ingresa el saldo total de tus deudas en pesos (o 0 si no tenías obligaciones al cierre) para completar el cálculo.",
         "route": "bienes",
     },
@@ -228,8 +231,8 @@ BLOCKER_PATTERNS = (
         "key": "wages_mismatch",
         "kind": "aclarar",
         "title": "Diferencia entre salarios del Excel y tu certificado",
-        "where": "En Colombia el Formulario 220 suele aproximar las cifras a miles mientras la Exógena reporta al peso exacto; también puede faltar otro pago laboral o haber un error del empleador.",
-        "action": "Compara tu Formulario 220 contra la fila de salarios en tu Excel de Exógena: si solo difieren por aproximación a miles, tenlo presente al diligenciar en la DIAN; si la diferencia es mayor, solicita corrección al pagador.",
+        "where": "El valor del Formulario 220 y el reportado en Exógena pueden diferir por aproximación a miles en uno de los documentos, por otro pago laboral faltante o por un error del empleador.",
+        "action": "Compara tu Formulario 220 contra la fila de salarios en tu Excel de Exógena: si la diferencia es solo un ajuste menor a $ 1.000 por aproximación a miles, tenlo presente al diligenciar en la DIAN (art. 577 E.T.); si es mayor, solicita corrección al pagador.",
         "route": None,
     }),
     ("falta cotejar con un certificado", {
@@ -287,8 +290,9 @@ def _contextual_item(key, variant, intake):
         concepts = []
         if signals.get("electronic_benefit"):
             concepts.append(f"compras con factura electrónica susceptibles de beneficio ({_money_cop(signals['electronic_benefit'])})")
-        if signals.get("debts"):
-            concepts.append(f"cuentas por pagar / deudas ({_money_cop(signals['debts'])})")
+        payables = signals.get("third_party_payables") or signals.get("debts")
+        if payables:
+            concepts.append(f"saldos de cuentas por pagar reportados por terceros ({_money_cop(payables)}; verifica si corresponden a dinero a tu favor o a deudas)")
         if (intake or {}).get("additional"):
             concepts.append("rendimientos o conceptos adicionales en la Exógena")
         if concepts:
@@ -338,9 +342,9 @@ def _exogena_guidance(intake, gross, source_blockers):
         items.append({
             "key": "wages_rounding",
             "kind": "nota",
-            "title": "Diferencia menor por aproximación a miles en tu Formulario 220",
-            "where": f"La Exógena reporta {_money_cop(rounding['reported'])} al peso exacto y tu certificado aproxima a {_money_cop(rounding['certified'])} (diferencia de {_money_cop(rounding['gap'])}).",
-            "action": "Es un redondeo estándar y no requiere corrección ante el empleador; tenlo en cuenta como respaldo al revisar la casilla 32.",
+            "title": "Diferencia menor a $ 1.000 entre Exógena y Formulario 220",
+            "where": f"La Exógena reporta {_money_cop(rounding['reported'])} y tu certificado registra {_money_cop(rounding['certified'])} (diferencia de {_money_cop(rounding['gap'])}).",
+            "action": "Corresponde a un ajuste menor a un millar que no bloquea la estimación; tenlo presente como respaldo al revisar la casilla 32.",
             "route": None,
         })
     return items
@@ -358,12 +362,15 @@ def _draft_adjustments(facts, intake):
         deduction = min(nearest_cent(Decimal(electronic_base) * Decimal("0.01")), 240 * UVT)
         items.append({
             "casillas": "28",
-            "title": "Deducción del 1 % por compras con factura electrónica",
+            "title": "Deducción del 1 % por compras con factura electrónica (base en casilla 299 de MUISCA)",
             "value": str(deduction),
+            "base": str(electronic_base),
             "detail": (
-                f"Calculado como el 1 % sobre {_money_cop(electronic_base)} reportado en Exógena "
-                f"(tope 240 UVT = {_money_cop(str(240 * UVT))}). Aplica solo por compras pagadas con tarjeta, "
-                "transferencia o débito sin doble deducción."
+                f"En MUISCA ingresas el total de compras elegibles en la casilla auxiliar 299 "
+                f"(base reportada en Exógena: {_money_cop(electronic_base)}) y el sistema diligencia "
+                f"automáticamente la casilla 28 con el 1 % ({_money_cop(str(deduction))}, tope 240 UVT = "
+                f"{_money_cop(str(240 * UVT))}). Aplica solo por compras con factura electrónica pagadas "
+                "por medio electrónico sin doble deducción (art. 336 num. 5 E.T.)."
             ),
         })
     if (intake or {}).get("additional") or facts.get("other") in ("yes", "unknown"):
@@ -393,7 +400,7 @@ def _draft_adjustments(facts, intake):
 
 
 def _draft_guide(facts, entries, source_blockers, intake):
-    """Build a concrete self-filing Formulario 210 baseline when employment certificates are ready."""
+    """Build a self-filing Formulario 210 baseline (Res. 000044/2024 y Res. Única 000227/2025) without prefilling unconfirmed fields."""
     if facts.get("resident") != "yes" or facts.get("iva") != "no" or not entries:
         return None
     if any(needle in blocker for blocker in source_blockers for needle in _CERT_INVALIDATING_BLOCKERS):
@@ -417,45 +424,68 @@ def _draft_guide(facts, entries, source_blockers, intake):
     assets_confirmed = facts.get("assets")
     assets_reported = topes.get("assets") or signals.get("prior_assets")
     debts_confirmed = facts.get("debts")
-    debts_reported = signals.get("debts")
-    calc_assets = int(assets_confirmed) if assets_confirmed is not None else int(assets_reported or 0)
-    calc_debts = int(debts_confirmed) if debts_confirmed is not None else int(debts_reported or 0)
+    payables_signal = signals.get("third_party_payables") or signals.get("debts")
+    calc_assets = int(assets_confirmed or 0)
+    calc_debts = int(debts_confirmed or 0)
     base = calculate(**amounts, assets=calc_assets, debts=calc_debts)
     base_lines = base["lines"]
-    has_assets_value = assets_confirmed is not None or bool(assets_reported)
-    liquid_value = str(max(0, calc_assets - calc_debts)) if has_assets_value else None
+    has_patrimony = assets_confirmed is not None and debts_confirmed is not None
+    liquid_value = str(max(0, calc_assets - calc_debts)) if has_patrimony else None
+    missing_pat = [casilla for casilla, val in (("29", assets_confirmed), ("30", debts_confirmed)) if val is None]
+    liquid_source = (
+        "Calculado base"
+        if has_patrimony
+        else ("Pendiente casillas " + " y ".join(missing_pat) if len(missing_pat) > 1 else f"Pendiente casilla {missing_pat[0]}")
+    )
     threshold_cop = _money_cop(str(1090 * UVT))
     rounding_txt = f" (en Exógena los salarios figuran en {_money_cop(rounding['reported'])} frente a {_money_cop(rounding['certified'])} del certificado)" if rounding else ""
+    is_first_return = facts.get("first") == "yes"
+    if is_first_return:
+        advance_note = "25 % del impuesto neto (art. 807 E.T. para primera declaración), menos retenciones de casilla 132."
+    elif facts.get("first") == "no":
+        advance_note = (
+            "Art. 807 E.T.: si declaras por segunda vez es 50 % y desde el tercer año 75 % del impuesto neto "
+            "(o del promedio de los dos últimos años, a tu opción), menos retenciones de casilla 132."
+            + (" Con impuesto base laboral en $ 0, al optar por este año el anticipo parte de $ 0." if base_lines["129"] == "0" else "")
+        )
+    else:
+        advance_note = "Confirma en «Mi situación» si ya declaraste antes para determinar el porcentaje del art. 807 E.T. (25 %, 50 % o 75 %)."
     lines = [
         {
             "casilla": "29",
             "label": "Patrimonio bruto al 31 de diciembre",
-            "value": assets_confirmed if assets_confirmed is not None else assets_reported,
-            "source": "Confirmado por ti" if assets_confirmed is not None else ("Referencia Exógena" if assets_reported else "Por completar"),
+            "value": assets_confirmed,
+            "source": "Confirmado por ti" if assets_confirmed is not None else "Por confirmar",
             "note": (
                 "Saldo patrimonial confirmado en «Bienes y deudas»."
                 if assets_confirmed is not None
-                else ("Valor del año anterior / tope en Exógena: actualízalo al 31-12-2025 sumando tus cuentas, bienes e inversiones reales."
-                      if assets_reported else "Suma tus cuentas bancarias, inmuebles, vehículos e inversiones al 31-12-2025.")
+                else (
+                    f"Referencia en Exógena / año anterior: {_money_cop(assets_reported)}. Verifica el saldo real de tus cuentas, bienes e inversiones al 31-12-2025 en «Bienes y deudas»."
+                    if assets_reported
+                    else "Suma tus cuentas bancarias, inmuebles, vehículos e inversiones al 31-12-2025 en «Bienes y deudas»."
+                )
             ),
         },
         {
             "casilla": "30",
             "label": "Deudas al 31 de diciembre",
-            "value": debts_confirmed if debts_confirmed is not None else (debts_reported or "0"),
-            "source": "Confirmado por ti" if debts_confirmed is not None else ("Reportado en Exógena" if debts_reported else "Base inicial"),
+            "value": debts_confirmed,
+            "source": "Confirmado por ti" if debts_confirmed is not None else "Por confirmar",
             "note": (
                 "Deudas confirmadas en «Bienes y deudas»."
                 if debts_confirmed is not None
-                else ("Cuentas por pagar o créditos en Exógena; confírmalo con los extractos al 31-12-2025."
-                      if debts_reported else "Agrega el saldo vigente de créditos o tarjetas al cierre si aplica.")
+                else (
+                    f"La Exógena registra cuentas por pagar reportadas por terceros ({_money_cop(payables_signal)}); verifica en el archivo si corresponden a dinero que te deben (activo en casilla 29) o a una deuda tuya certificada al 31-12-2025."
+                    if payables_signal
+                    else "Confirma en «Bienes y deudas» el saldo vigente de créditos, hipotecas o tarjetas al 31-12-2025 (o $ 0 si no tenías)."
+                )
             ),
         },
         {
             "casilla": "31",
             "label": "Total patrimonio líquido",
             "value": liquid_value,
-            "source": "Calculado base" if liquid_value is not None else "Pendiente casilla 29",
+            "source": liquid_source,
             "note": "Casilla 29 menos casilla 30 (mínimo $ 0).",
         },
         {
@@ -516,13 +546,9 @@ def _draft_guide(facts, entries, source_blockers, intake):
         {
             "casilla": "133",
             "label": "Anticipo para el año siguiente (base laboral)",
-            "value": base_lines["133"],
-            "source": "Calculado base",
-            "note": (
-                "En declaraciones posteriores aplica la regla del 50 % o 75 % en MUISCA; con impuesto casilla 129 en $ 0 el anticipo base también parte de $ 0."
-                if facts.get("first") == "no" and base_lines["129"] == "0"
-                else "Calculado como proporción del impuesto neto; verifícalo frente a la casilla 133 del año anterior si ya declaraste."
-            ),
+            "value": base_lines["133"] if is_first_return else None,
+            "source": "Calculado base" if is_first_return else "Por confirmar",
+            "note": advance_note,
         },
     ])
     summary = (

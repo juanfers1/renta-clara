@@ -656,6 +656,38 @@ test('Antes de firmar detects double-sum on casilla 32, DIAN 1000 rounding, patr
   assert.match(formHtml,/El año del PDF \(2024\) no coincide/);
   const resultHtml=h.run(`signResult(${doubleDraft})`);
   assert.match(resultHtml,/Coincide · redondeo DIAN/);
-  assert.match(resultHtml,/sumaron encima del bruto/);
+  assert.match(resultHtml,/sumado encima del total de ingresos brutos/);
+  assert.doesNotMatch(resultHtml,/activar revisión DIAN|suele venir bruto/);
   assert.match(resultHtml,/casilla 131 \(año anterior\)/);
+
+  // Caso 2: guideBalance suma casilla 133 (anticipo), omite saldo si 133 falta, corrige plural en casilla 30 y no cuenta $0 en 74/77 como coincidencia.
+  const advanceAnnual=`{
+    profile:'one',totals:{wages:'7000000000',withholding:'20000000'},issue:null,
+    intake:{topes:{gross:'7000000000'},signals:{},payroll:[]},
+    tax:{
+      step:'revisar',facts:{resident:'yes',iva:'no',first:'yes',other:'yes',debts:'0'},
+      screening:{status:'ok',criteria:[]},estimate:null,reason:null,
+      draft_guide:{status:'ready',lines:[
+        {casilla:'129',value:'50000000'},{casilla:'131',value:'0'},
+        {casilla:'132',value:'20000000'},{casilla:'133',value:'10000000'}
+      ]}
+    },
+    certificates:[{id:'c1',kind:'employment_first',confirmed:{issuer_nit:{value:'9001'},gross:{value:'7000000000'},health:{value:'280000000'},pension:{value:'280000000'},withholding:{value:'20000000'}}}]
+  }`;
+  const advanceDraft=`{
+    values:{gross:'7000000000',contributions:'560000000',withholding:'20000000',balance:'40000000',balance_kind:'a_pagar',
+      debts:'1000000',non_labor:'0',non_labor_costs:'0'},
+    facts:[],meta:null,compared:true
+  }`;
+  const advRes=h.run(`signCheck(${advanceDraft}, ${advanceAnnual})`);
+  const advByKey=Object.fromEntries(advRes.allLines.map(line=>[line.key,line]));
+  assert.equal(advByKey.balance.status,'coincide');
+  assert.equal(advByKey.non_labor.status,'sin_novedad');
+  assert.equal(advByKey.non_labor_costs.status,'sin_novedad');
+  assert.equal(advRes.counts.coincide,4);
+  assert.match(advRes.message,/las deudas \(casilla 30\) son/);
+
+  const pendingAdvanceAnnual=advanceAnnual.replace("{casilla:'133',value:'10000000'}","{casilla:'133',value:null}");
+  const pendingRes=h.run(`signCheck(${advanceDraft}, ${pendingAdvanceAnnual})`);
+  assert.equal(Object.fromEntries(pendingRes.allLines.map(line=>[line.key,line])).balance.status,'sin_soporte');
 });

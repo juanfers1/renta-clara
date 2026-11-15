@@ -42,7 +42,8 @@ TOPE_DETAILS = {
 SIGNAL_DETAILS = {
     "total patrimonio bruto declarado en el ano anterior": "prior_assets",
     "total saldo a favor": "prior_refund",
-    "cuentas por pagar de clientes": "debts",
+    # En Exógena (p. ej. Formato 1009 vs. 1008), un tercero reporta sus cuentas por pagar; puede ser acreencia del titular o saldo por verificar, nunca deuda confirmada.
+    "cuentas por pagar de clientes": "third_party_payables",
     "monto total de facturacion electronica susceptible de beneficio": "electronic_benefit",
 }
 
