@@ -14,7 +14,8 @@ ISSUER_LABEL = "NIT emisor"
 EMPLOYMENT_KINDS = ("employment_first", "employment_second")
 FILING_RECEIPT = "filing_receipt"
 ANNUAL_PRIVATE_KINDS = (*EMPLOYMENT_KINDS, FILING_RECEIPT)
-EMPLOYMENT_SCHEMA = 2
+EXTRACTION_SCHEMA = 2
+EMPLOYMENT_SCHEMA = 3
 EMPLOYMENT_LABELS = {
     "identity": "Identificación", "year": "Año gravable", ISSUER_FIELD: ISSUER_LABEL,
     "wages": "Pagos por salarios", "withholding": "Valor de la retención en la fuente por rentas de trabajo y pensiones",
@@ -249,6 +250,251 @@ def extract_f210_preliminar(path):
     }
 
 
+def _record_match(fields, key, raw, page_number, bbox):
+    try:
+        normalized = normalize(key, raw)
+    except ValueError:
+        normalized = None
+    fields[key].append({
+        "raw": raw,
+        "value": normalized,
+        "page": page_number,
+        "bbox": [round(float(v), 2) for v in bbox],
+        "method": "texto_pdf",
+    })
+
+
+def _record_scope(scope, number, raw, page_number):
+    label = EMPLOYMENT_SCOPE_ROWS[number]
+    canonical = label[0] if isinstance(label, tuple) else label
+    try:
+        if int(cents(raw)) > 0:
+            scope.setdefault(number, {"line": number, "label": canonical, "page": page_number})
+    except ValueError:
+        return
+
+
+def _merge_bbox(words):
+    return [
+        min(w["x0"] for w in words),
+        min(w["top"] for w in words),
+        max(w["x1"] for w in words),
+        max(w["bottom"] for w in words),
+    ]
+
+
+def _extract_f220_sap(page, text, fields, scope):
+    """Extract positional DIAN Form 220 values exported without printed field labels (e.g. SAP)."""
+    if abs(page.width - 612) > 6 or abs(page.height - 792) > 6:
+        return
+    if "decreto reglamentario 836 de 1991" not in text.lower():
+        return
+    words = page.extract_words() or []
+    footer_top = min((w["top"] for w in words if w["text"].lower() == "decreto"), default=510)
+    money_re = re.compile(r"^(?:\d{1,3}(?:\.\d{3})*,\d{2}|\d{1,3}(?:,\d{3})*\.\d{2})$")
+    amounts = sorted(
+        (w for w in words if w["x1"] >= 500 and 150 <= w["top"] < footer_top and money_re.fullmatch(w["text"])),
+        key=lambda w: w["top"],
+    )
+    if len(amounts) != 25:
+        return
+    block1, block2 = amounts[:17], amounts[17:]
+    if any(not 9.0 <= (b["top"] - a["top"]) <= 16.0 for a, b in zip(block1, block1[1:])):
+        return
+    if not 16.5 <= (block2[0]["top"] - block1[-1]["top"]) <= 32.0:
+        return
+    if any(not 9.0 <= (b["top"] - a["top"]) <= 16.0 for a, b in zip(block2, block2[1:])):
+        return
+    try:
+        c1 = [int(cents(w["text"])) for w in block1]
+    except ValueError:
+        return
+    if sum(c1[:16]) != c1[16]:
+        return
+
+    years = [w for w in words if w["top"] <= 50 and 250 <= w["x0"] <= 400 and re.fullmatch(r"20\d{2}", w["text"])]
+    if len(years) == 1:
+        _record_match(fields, "year", years[0]["text"], page.page_number, _merge_bbox(years))
+
+    nit_tokens = [
+        w for w in words
+        if 68 <= w["top"] <= 105 and 15 <= w["x0"] <= 160 and re.fullmatch(r"\d+", w["text"])
+    ]
+    if nit_tokens and (max(w["top"] for w in nit_tokens) - min(w["top"] for w in nit_tokens)) <= 3.0:
+        nit_tokens.sort(key=lambda w: w["x0"])
+        if 5 <= len(nit_tokens) <= 15 and all(len(w["text"]) == 1 for w in nit_tokens) and all(
+            0 < (b["x0"] - a["x0"]) <= 24 for a, b in zip(nit_tokens, nit_tokens[1:])
+        ):
+            nit_raw = "".join(w["text"] for w in nit_tokens)
+            avg_top = sum(w["top"] for w in nit_tokens) / len(nit_tokens)
+            dv = [w for w in words if abs(w["top"] - avg_top) <= 3.0 and 162 <= w["x0"] <= 210 and re.fullmatch(r"\d", w["text"])]
+            if len(dv) <= 1:
+                bbox = _merge_bbox(nit_tokens + dv[:1])
+                _record_match(fields, ISSUER_FIELD, f"{nit_raw}-{dv[0]['text']}" if len(dv) == 1 else nit_raw, page.page_number, bbox)
+        elif len(nit_tokens) == 1 and 5 <= len(nit_tokens[0]["text"]) <= 15:
+            avg_top = nit_tokens[0]["top"]
+            dv = [w for w in words if abs(w["top"] - avg_top) <= 3.0 and 162 <= w["x0"] <= 210 and re.fullmatch(r"\d", w["text"])]
+            if len(dv) <= 1:
+                bbox = _merge_bbox(nit_tokens + dv[:1])
+                _record_match(fields, ISSUER_FIELD, f"{nit_tokens[0]['text']}-{dv[0]['text']}" if len(dv) == 1 else nit_tokens[0]["text"], page.page_number, bbox)
+
+    id_words = [
+        w for w in words
+        if 110 <= w["top"] <= 142 and 52 <= w["x0"] <= 170
+        and (re.fullmatch(r"\d{5,15}", w["text"]) or re.fullmatch(r"\d{1,3}(?:\.\d{3})+", w["text"]))
+    ]
+    if len(id_words) == 1:
+        _record_match(fields, "identity", id_words[0]["text"], page.page_number, _merge_bbox(id_words))
+
+    for key, token in (
+        ("wages", block1[0]),
+        ("gross", block1[16]),
+        ("health", block2[0]),
+        ("pension", block2[1]),
+        ("withholding", block2[7]),
+    ):
+        _record_match(fields, key, token["text"], page.page_number, _merge_bbox([token]))
+
+    for idx, number in ((11, "47"), (12, "48"), (13, "49"), (14, "50")):
+        _record_scope(scope, number, block1[idx]["text"], page.page_number)
+    for idx, number in ((2, "55"), (3, "56"), (4, "57"), (5, "58")):
+        _record_scope(scope, number, block2[idx]["text"], page.page_number)
+
+
+def _find_word_pair(words, first, second, top_min=0, top_max=2000, max_gap=20):
+    pairs = []
+    for i, a in enumerate(words):
+        if a["text"].lower() == first and top_min <= a["top"] <= top_max:
+            for b in words[i + 1:]:
+                if abs(b["top"] - a["top"]) <= 4 and 0 < (b["x0"] - a["x1"]) <= max_gap and b["text"].lower() == second:
+                    pairs.append((a, b))
+                    break
+    return pairs
+
+
+def _extract_bank_annual_certificate(page, words, text_lower, fields):
+    """Extract explicitly labeled savings balance and taxpayer metadata from annual bank tax certificates."""
+    required_anchors = (
+        "certificado anual de retención",
+        "información adicional",
+        "año gravable",
+        "número de identificación",
+        "saldo disponible a diciembre 31",
+    )
+    if not all(anchor in text_lower for anchor in required_anchors):
+        return
+    amount_re = re.compile(r"^\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?$")
+
+    year_val = None
+    for a, b in _find_word_pair(words, "año", "gravable", top_max=200):
+        candidates = [
+            w for w in words
+            if (a["top"] + 8) <= w["top"] <= (a["top"] + 50)
+            and (a["x0"] - 30) <= w["x0"] <= (b["x1"] + 30)
+            and re.fullmatch(r"20\d{2}", w["text"])
+        ]
+        if len(candidates) == 1:
+            year_val = candidates[0]["text"]
+            _record_match(fields, "year", year_val, page.page_number, _merge_bbox(candidates))
+            break
+
+    client_markers = ("cliente", "titular", "contribuyente", "sujeto", "retenido", "beneficiario", "identificación", "identificacion", "cédula", "cedula")
+    agente = _find_word_pair(words, "agente", "retenedor", top_max=260)
+    if len(agente) == 1:
+        ag_left, ag_right = agente[0]
+        ag_top = ag_left["top"]
+        nit_hdrs = [w for w in words if abs(w["top"] - ag_top) <= 4 and w["x0"] > ag_right["x1"] and w["text"].upper() == "NIT"]
+        dv_hdrs = [w for w in words if abs(w["top"] - ag_top) <= 4 and w["x0"] > ag_right["x1"] and w["text"].upper().replace(".", "") == "DV"]
+        if len(nit_hdrs) == 1:
+            nh = nit_hdrs[0]
+            between_hdr = " ".join(
+                w["text"].lower() for w in words
+                if abs(w["top"] - ag_top) <= 4 and ag_right["x1"] < w["x0"] < nh["x0"]
+            )
+            if not any(marker in between_hdr for marker in client_markers):
+                vals = [w for w in words if (nh["top"] + 8) <= w["top"] <= (nh["top"] + 35) and (nh["x0"] - 40) <= w["x0"] <= (nh["x1"] + 40) and re.fullmatch(r"\d{5,15}", w["text"])]
+                if len(vals) == 1:
+                    row_ctx = " ".join(
+                        w["text"].lower() for w in words
+                        if abs(w["top"] - vals[0]["top"]) <= 4 and w["x0"] < vals[0]["x0"]
+                    )
+                    if not any(marker in row_ctx for marker in client_markers):
+                        dv = [w for w in words if len(dv_hdrs) == 1 and abs(w["top"] - vals[0]["top"]) <= 4 and (dv_hdrs[0]["x0"] - 20) <= w["x0"] <= (dv_hdrs[0]["x1"] + 20) and re.fullmatch(r"\d", w["text"])]
+                        raw = f"{vals[0]['text']}-{dv[0]['text']}" if len(dv) == 1 else vals[0]["text"]
+                        _record_match(fields, ISSUER_FIELD, raw, page.page_number, _merge_bbox(vals + dv[:1]))
+
+    for i, a in enumerate(words):
+        if a["text"].lower() == "número" and a["top"] <= 360 and i + 2 < len(words):
+            b, c = words[i + 1], words[i + 2]
+            if b["text"].lower() == "de" and c["text"].lower() == "identificación" and abs(c["top"] - a["top"]) <= 4:
+                ids = [
+                    w for w in words
+                    if (a["top"] + 8) <= w["top"] <= (a["top"] + 35)
+                    and (a["x0"] - 35) <= w["x0"] <= (c["x1"] + 30)
+                    and (re.fullmatch(r"\d{5,15}", w["text"]) or re.fullmatch(r"\d{1,3}(?:\.\d{3})+", w["text"]))
+                ]
+                if len(ids) == 1:
+                    _record_match(fields, "identity", ids[0]["text"], page.page_number, _merge_bbox(ids))
+                    break
+
+    page_identities = {item["value"] for item in fields["identity"] if item["page"] == page.page_number and item["value"] is not None}
+    if page_identities:
+        fields[ISSUER_FIELD] = [
+            item for item in fields[ISSUER_FIELD]
+            if not (item["page"] == page.page_number and item["value"] in page_identities)
+        ]
+
+    dec31 = _find_word_pair(words, "diciembre", "31", top_min=260, top_max=450)
+    if year_val and len(dec31) == 1:
+        _record_match(fields, "date", f"{year_val}-12-31", page.page_number, _merge_bbox([dec31[0][0], dec31[0][1]]))
+        cutoff_top = dec31[0][0]["top"]
+        for a, b in _find_word_pair(words, "saldo", "cuenta", top_min=int(cutoff_top), top_max=int(cutoff_top + 60)):
+            row_words = [w for w in words if abs(w["top"] - a["top"]) <= 4 and w["x0"] >= a["x0"]]
+            row_text = " ".join(w["text"].lower() for w in row_words)
+            if "ahorros" not in row_text:
+                continue
+            money = [w for w in row_words if w["x0"] > b["x1"] and amount_re.fullmatch(w["text"])]
+            if len(money) == 1:
+                _record_match(fields, "balance", money[0]["text"], page.page_number, _merge_bbox(money))
+
+
+def _extract_bank_savings_extracto(page, words, text_lower, fields):
+    """Extract cutoff date, account number and RESUMEN/SALDO ACTUAL from savings statements."""
+    if not all(anchor in text_lower for anchor in ("estado de cuenta", "cuenta de ahorros", "resumen", "saldo actual", "desde:", "hasta:", "número")):
+        return
+    amount_re = re.compile(r"^\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?$")
+
+    for i, a in enumerate(words):
+        if a["text"].upper() == "HASTA:" and a["top"] <= 200 and i + 1 < len(words):
+            dt = words[i + 1]
+            m = re.fullmatch(r"(20\d{2})[/-](\d{2})[/-](\d{2})", dt["text"])
+            if abs(dt["top"] - a["top"]) <= 4 and m:
+                bbox = _merge_bbox([dt])
+                _record_match(fields, "date", f"{m[1]}-{m[2]}-{m[3]}", page.page_number, bbox)
+                _record_match(fields, "year", m[1], page.page_number, bbox)
+                break
+
+    cta = _find_word_pair(words, "cuenta", "de", top_max=200)
+    if cta:
+        cta_top = cta[0][0]["top"]
+        for num in words:
+            if num["text"].upper() == "NÚMERO" and abs(num["top"] - cta_top) <= 35:
+                accts = [w for w in words if abs(w["top"] - num["top"]) <= 4 and w["x0"] > num["x1"] and re.fullmatch(r"\d{5,20}", w["text"])]
+                if len(accts) == 1:
+                    _record_match(fields, "account", accts[0]["text"], page.page_number, _merge_bbox(accts))
+                    break
+
+    resumen = [w for w in words if w["text"].upper() == "RESUMEN" and 200 <= w["top"] <= 420]
+    if len(resumen) == 1:
+        res_top = resumen[0]["top"]
+        for sa_a, sa_b in _find_word_pair(words, "saldo", "actual", top_min=int(res_top), top_max=int(res_top + 110)):
+            same_row = sorted((w for w in words if abs(w["top"] - sa_a["top"]) <= 4 and w["x0"] > sa_b["x1"]), key=lambda w: w["x0"])
+            next_label = next((w["x0"] for w in same_row if re.search(r"[A-Za-zÁÉÍÓÚÑáéíóúñ]{2,}", w["text"])), sa_a["x0"] + 275)
+            money = [w for w in same_row if w["x0"] < next_label and amount_re.fullmatch(w["text"])]
+            if len(money) == 1:
+                _record_match(fields, "balance", money[0]["text"], page.page_number, _merge_bbox(money))
+
+
 def extract(path, image_dir, employment=False, render_only=False):
     import pdfplumber
     _validate_safe_pdf(path)
@@ -266,17 +512,14 @@ def extract(path, image_dir, employment=False, render_only=False):
             if len(text) > 30000 or text_count > 200000:
                 raise ExtractionError("PDF demasiado complejo para este corte. Usa un anexo acotado a la cuenta.")
             pages.append({"width": page.width, "height": page.height})
+            page_matches = 0
             if employment:
                 for number, label in EMPLOYMENT_SCOPE_ROWS.items():
                     variants = label if isinstance(label, tuple) else (label,)
                     heading = "(?:" + "|".join(re.escape(item) for item in variants) + ")"
                     pattern = r"(?im)^" + heading + r"(?:[ \t]*:[ \t]*|[ \t]+" + number + r"[ \t]+)(\$?[ \t]*[0-9][0-9.,]*)[ \t]*$"
                     for item in page.search(pattern, regex=True) or []:
-                        try:
-                            if int(cents(item["groups"][0])) > 0:
-                                scope.setdefault(number, {"line": number, "label": variants[0], "page": page.page_number})
-                        except ValueError:
-                            continue
+                        _record_scope(scope, number, item["groups"][0], page.page_number)
             for key, label in labels.items():
                 # Horizontal whitespace only: a blank label must never consume a value
                 # from the next line or silently attach it to the wrong field.
@@ -298,18 +541,26 @@ def extract(path, image_dir, employment=False, render_only=False):
                     heading, separator, value = re.escape(label), r"[ \t]*:[ \t]*", r"([^\r\n]+)"
                 matches = page.search(r"(?im)^" + heading + separator + value + r"[ \t]*$", regex=True) or []
                 for match in matches:
-                    raw = match["groups"][0].strip()
-                    try:
-                        normalized = normalize(key, raw)
-                    except ValueError:
-                        normalized = None
-                    fields[key].append({"raw": raw, "value": normalized, "page": page.page_number,
-                                        "bbox": [match["x0"], match["top"], match["x1"], match["bottom"]],
-                                        "method": "texto_pdf"})
+                    page_matches += 1
+                    _record_match(
+                        fields,
+                        key,
+                        match["groups"][0].strip(),
+                        page.page_number,
+                        [match["x0"], match["top"], match["x1"], match["bottom"]],
+                    )
+            if not render_only and not page_matches:
+                if employment:
+                    _extract_f220_sap(page, text, fields, scope)
+                else:
+                    words = page.extract_words() or []
+                    text_lower = text.lower()
+                    _extract_bank_annual_certificate(page, words, text_lower, fields)
+                    _extract_bank_savings_extracto(page, words, text_lower, fields)
             page.to_image(resolution=100).save(str(image_dir / f"{page.page_number}.png"), format="PNG")
             page.close()
     if render_only:
-        return {"pages": pages, "fields": {}, "state": "documento_recibido",
+        return {"esquema": EXTRACTION_SCHEMA, "pages": pages, "fields": {}, "state": "documento_recibido",
                 "notice": "PDF aportado por el titular. Presentación sin comprobar."}
     originals = {}
     for key, matches in fields.items():
@@ -318,7 +569,7 @@ def extract(path, image_dir, employment=False, render_only=False):
     required = EMPLOYMENT_LABELS if employment else LABELS
     if not employment and originals[ISSUER_FIELD]["method"] == "no_detectado":
         originals.pop(ISSUER_FIELD)
-    result = {"pages": pages, "fields": originals,
+    result = {"esquema": EXTRACTION_SCHEMA, "pages": pages, "fields": originals,
               "state": "datos_extraidos" if all(originals[k]["value"] is not None for k in required) else "requiere_transcripcion",
               "notice": "Sin OCR: transcribe desde la página original." if text_count < 20 else "Extracción acotada; confirma contra el PDF."}
     if employment:

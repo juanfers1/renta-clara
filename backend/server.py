@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 import annual
 import isa
-from extraction import ANNUAL_PRIVATE_KINDS, EMPLOYMENT_KINDS, EMPLOYMENT_SCHEMA, FILING_RECEIPT
+from extraction import ANNUAL_PRIVATE_KINDS, EMPLOYMENT_KINDS, EMPLOYMENT_SCHEMA, EXTRACTION_SCHEMA, FILING_RECEIPT
 from store import Store, uid, digest, money
 from worker import IsolatedWorker, WorkerUnavailable
 
@@ -731,8 +731,16 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Selecciona un soporte admitido.")
         name, raw = _decode_pdf_payload(data)
         sha = hashlib.sha256(raw).hexdigest()
+        mode = "employment" if employment else "receipt" if kind == FILING_RECEIPT else "pdf"
         def same_version(row):
-            return row and row["sha"] == sha and (not employment or json.loads(row["extracted"]).get("esquema_laboral") == EMPLOYMENT_SCHEMA)
+            if not row or row["sha"] != sha:
+                return False
+            previous = json.loads(row["extracted"])
+            if mode != "receipt" and previous.get("esquema") != EXTRACTION_SCHEMA:
+                return False
+            if employment and previous.get("esquema_laboral") != EMPLOYMENT_SCHEMA:
+                return False
+            return True
 
         current = db.execute("SELECT * FROM docs WHERE case_id=? AND kind=? AND deleted=0 ORDER BY version DESC LIMIT 1", (case_id, kind)).fetchone()
         if same_version(current):
@@ -746,7 +754,6 @@ class Handler(BaseHTTPRequestHandler):
             original = directory / "original.pdf"
             original.write_bytes(raw)
             original.chmod(0o600)
-            mode = "employment" if employment else "receipt" if kind == FILING_RECEIPT else "pdf"
             if self.server.processor:
                 extracted = self.server.processor.run(mode, raw, directory)
             else:
@@ -757,8 +764,10 @@ class Handler(BaseHTTPRequestHandler):
                 extracted = json.loads(result.stdout)
                 if result.returncode or "error" in extracted:
                     raise ValueError(extracted.get("error", "No pudimos procesar el archivo."))
-            if employment and extracted.get("esquema_laboral") != EMPLOYMENT_SCHEMA:
-                raise WorkerUnavailable("Reconstruye la imagen para procesar certificados laborales con la versión actual.")
+            if (mode != "receipt" and extracted.get("esquema") != EXTRACTION_SCHEMA) or (
+                employment and extracted.get("esquema_laboral") != EMPLOYMENT_SCHEMA
+            ):
+                raise WorkerUnavailable("Reconstruye la imagen para procesar documentos con la versión actual.")
             for file in directory.iterdir():
                 file.chmod(0o600)
                 if self.server.tls:

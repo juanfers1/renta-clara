@@ -691,3 +691,84 @@ test('Antes de firmar detects double-sum on casilla 32, DIAN 1000 rounding, patr
   const pendingRes=h.run(`signCheck(${advanceDraft}, ${pendingAdvanceAnnual})`);
   assert.equal(Object.fromEntries(pendingRes.allLines.map(line=>[line.key,line])).balance.status,'sin_soporte');
 });
+
+test('inline transcription UI shows PDF preview, F220 hints, and general reason fallback',async()=>{
+  const h=harness(async()=>response(200,{ok:true}));
+  const f220Doc=`{
+    id:'emp1',kind:'employment_first',version:1,name:'certificado-220.pdf',history:[],confirmed:null,
+    extracted:{state:'requiere_transcripcion',pages:[{width:609,height:791}],
+      fields:Object.fromEntries(Object.keys(employmentLabels).map(k=>[k,{raw:'',value:null,page:null,method:'no_detectado'}]))}
+  }`;
+  const annualHtml=h.run(`snap={case:{id:'c1',year:'2025'},versions:[],documents:[],annual:{profile:'one',certificates:[${f220Doc}],receipt:null}};annualFields(${f220Doc},false,false)`);
+  assert.match(annualHtml,/data-inline-viewer="emp1"/);
+  assert.match(annualHtml,/Casilla 36/);
+  assert.match(annualHtml,/Por transcribir/);
+  assert.match(annualHtml,/name="reason"[^>]*required/);
+
+  const bankHtml=h.run(`snap={case:{id:'c1',year:'2025'},role:'owner',versions:[],documents:[{
+    id:'bank1',kind:'bank',version:1,name:'extracto.pdf',history:[],confirmed:null,
+    extracted:{state:'requiere_transcripcion',pages:[{width:612,height:792},{width:612,height:792}],
+      fields:Object.fromEntries(Object.keys(labels).map(k=>[k,k==='balance'?{raw:'42.850.000,00',value:'4285000000',page:1,bbox:[40,350,200,370],method:'texto_pdf'}:{raw:'',value:null,page:null,method:'no_detectado'}]))}
+  }]};fieldsPage('bank1')`);
+  assert.match(bankHtml,/data-inline-viewer="bank1"/);
+  assert.match(bankHtml,/name="general_reason"/);
+  assert.match(bankHtml,/Detectado · p\. 1/);
+  assert.match(bankHtml,/Por transcribir/);
+  assert.match(bankHtml,/datalist id="dl-concept"/);
+
+  let sent=null;
+  const submitH=harness(async(url,options)=>{
+    if(url.includes('/confirm')){sent=JSON.parse(options.body);return response(200,{ok:true,revision_id:2});}
+    return response(200,{case:{id:'test',label:'Caso sintético',year:'2025'},role:'owner',human_review:'no_iniciada',revision:'r2',review_revision:'rr1',documents:[],versions:[],notes:[],reviews:[],prepared:false,comparison:{comparable:false,blockers:[]},audit:[],access:[],exogena_reports:[],exogena_comparison:{comparable:false,reason:''}});
+  });
+  submitH.run(`snap={case:{id:'test',year:'2025'},role:'owner',documents:[{id:'bank1',kind:'bank',revision_id:1,extracted:{pages:[{width:612,height:792}],fields:{}}}],versions:[]};`);
+  submitH.form.dataset={form:'fields',doc:'bank1',pending:'no'};
+  submitH.form.values=Object.assign(
+    {general_reason:'Transcrito directamente del extracto en PDF',balance_reason:'Confirmado con el saldo final'},
+    Object.fromEntries(Object.keys(submitH.run('labels')).flatMap(k=>[[k,k==='balance'?'42.850.000,00':'COP'],[k+'_page','1']]))
+  );
+  await submitH.listeners.submit({target:submitH.form,preventDefault(){}});
+  assert.equal(sent.fields.identity.reason,'Transcrito directamente del extracto en PDF');
+  assert.equal(sent.fields.balance.reason,'Confirmado con el saldo final');
+});
+
+test('inline panel goto and hints stay synced when changing field page and identifying F220 year vs casilla 5',()=>{
+  const h=harness(async()=>response(200,{}));
+  assert.doesNotMatch(h.run('employmentFieldHints.year'),/Casilla 5/);
+  assert.match(h.run('employmentFieldHints.issuer_nit'),/Casilla 5/);
+
+  let gotoButton,sourceButton,pageInput,pane,frame,pageLabel,prevBtn,nextBtn,openBtn;
+  frame={innerHTML:'',style:{}};
+  pageLabel={textContent:'2'};
+  prevBtn={disabled:false};
+  nextBtn={disabled:true};
+  openBtn={dataset:{page:'2',key:'balance'}};
+  pane={
+    dataset:{inlineViewer:'bank1',inlinePage:'2',inlineTotal:'2',inlineKey:'balance',inlineZoom:'1'},
+    scrollIntoView(){},
+    querySelector:selector=>({'[data-inline-frame]':frame,'[data-inline-page-label]':pageLabel,'[data-inline-page-change="-1"]':prevBtn,'[data-inline-page-change="1"]':nextBtn,'[data-inline-zoom]':null,'[data-source]':openBtn}[selector]||null),
+  };
+  sourceButton={dataset:{source:'bank1',key:'balance',page:'2'}};
+  gotoButton={dataset:{inlineGoto:'balance',page:'2'},closest:s=>s==='[data-inline-goto]'?gotoButton:s==='.field-page,.annual-field-page'?{querySelector:q=>q==='input[name$="_page"]'?pageInput:null}:null};
+  const fieldBox={querySelector:s=>s==='[data-source]'?sourceButton:s==='[data-inline-goto]'?gotoButton:null};
+  pageInput={
+    name:'balance_page',
+    value:'1',
+    matches:s=>s==='input[name$="_page"]',
+    closest:s=>s==='form'?h.form:s==='.field-box,.annual-field'?fieldBox:null,
+  };
+  h.app.querySelector=selector=>selector==='[data-inline-viewer]'?pane:null;
+  h.run(`snap={case:{id:'c1',year:'2025'},documents:[{id:'bank1',kind:'bank',name:'extracto.pdf',extracted:{pages:[{width:612,height:792},{width:612,height:792}],fields:{balance:{page:2,bbox:[40,350,200,370]}}}}],versions:[]};`);
+
+  h.listeners.change({target:pageInput});
+  assert.equal(pane.dataset.inlinePage,'1');
+  assert.equal(gotoButton.dataset.page,'1');
+  assert.equal(sourceButton.dataset.page,'1');
+
+  pane.dataset.inlinePage='2';
+  pageInput.value='1';
+  h.listeners.click({target:{closest:s=>s==='[data-inline-goto]'?gotoButton:null}});
+  assert.equal(pane.dataset.inlinePage,'1');
+  assert.equal(pageLabel.textContent,'1');
+  assert.match(frame.innerHTML,/\/api\/documents\/bank1\/page\/1/);
+});

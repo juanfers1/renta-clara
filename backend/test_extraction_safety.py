@@ -197,6 +197,186 @@ class ExtractionSafetyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cents(invalid)
 
+    def test_sap_f220_positional_layout_extracts_fields_and_rejects_mismatched_sum(self):
+        def build_sap_f220(filename, total_override=None):
+            pdf_path = self.root / filename
+            doc = canvas.Canvas(str(pdf_path), pagesize=(609, 791))
+            doc.setFont('Helvetica', 12)
+            doc.drawString(301.3, 791 - 44.0, '2025')
+            doc.setFont('Helvetica', 9)
+            for idx, digit in enumerate('900000001'):
+                doc.drawString(25.6 + idx * 10.5, 791 - 94.0, digit)
+            doc.drawString(178.6, 791 - 94.0, '2')
+            doc.setFont('Helvetica', 8)
+            doc.drawString(36.5, 791 - 133.0, '13')
+            doc.drawString(67.8, 791 - 133.0, '1000000001')
+            doc.drawString(229.3, 791 - 133.0, 'APELLIDO')
+            doc.drawString(320.0, 791 - 133.0, 'SINTETICO')
+
+            block1 = ['0,00'] * 17
+            block1[0] = '12.000.000,00'   # casilla 36 salarios
+            block1[6] = '1.500.000,00'    # casilla 42 prestaciones
+            block1[11] = '600.000,00'     # casilla 47 cesantias pagadas -> otros_conceptos
+            block1[16] = total_override or '14.100.000,00'  # casilla 52 total bruto
+            for i, val in enumerate(block1):
+                doc.drawRightString(587.1, 791 - (178.0 + i * 12.05), val)
+
+            block2 = ['0,00'] * 8
+            block2[0] = '480.000,00'      # casilla 53 salud
+            block2[1] = '480.000,00'      # casilla 54 pension
+            block2[6] = '2.000.000,00'    # casilla 59 promedio 6 meses (no entra a scope)
+            block2[7] = '0,00'            # casilla 60 retencion
+            for i, val in enumerate(block2):
+                doc.drawRightString(587.1, 791 - (393.0 + i * 12.05), val)
+
+            doc.drawString(143.7, 791 - 494.0, 'De acuerdo con el artículo 10 del Decreto Reglamentario 836 de 1991, este Certificado es válido sin la firma autógrafa.')
+            doc.showPage()
+            doc.save()
+            return pdf_path
+
+        valid = build_sap_f220('sap-f220-valid.pdf')
+        parsed = extract(valid, self.root, employment=True)
+        self.assertEqual(parsed['state'], 'datos_extraidos')
+        self.assertEqual(parsed['fields']['identity']['value'], '1000000001')
+        self.assertEqual(parsed['fields']['year']['value'], '2025')
+        self.assertEqual(parsed['fields']['issuer_nit']['value'], '900000001')
+        self.assertEqual(parsed['fields']['wages']['value'], '1200000000')
+        self.assertEqual(parsed['fields']['gross']['value'], '1410000000')
+        self.assertEqual(parsed['fields']['health']['value'], '48000000')
+        self.assertEqual(parsed['fields']['pension']['value'], '48000000')
+        self.assertEqual(parsed['fields']['withholding']['value'], '0')
+        self.assertEqual([item['line'] for item in parsed['otros_conceptos']], ['47'])
+
+        invalid = build_sap_f220('sap-f220-bad-sum.pdf', total_override='99.000.000,00')
+        rejected = extract(invalid, self.root, employment=True)
+        self.assertEqual(rejected['state'], 'requiere_transcripcion')
+        self.assertEqual(rejected['fields']['gross']['method'], 'no_detectado')
+
+        two_row_nit = self.root / 'sap-f220-two-row-nit.pdf'
+        doc2 = canvas.Canvas(str(two_row_nit), pagesize=(609, 791))
+        doc2.setFont('Helvetica', 12)
+        doc2.drawString(301.3, 791 - 44.0, '2025')
+        doc2.setFont('Helvetica', 9)
+        for idx, digit in enumerate('1234'):
+            doc2.drawString(30.0 + idx * 12.0, 791 - 76.0, digit)
+        for idx, digit in enumerate('900000001'):
+            doc2.drawString(25.6 + idx * 10.5, 791 - 94.0, digit)
+        doc2.drawString(178.6, 791 - 94.0, '2')
+        doc2.setFont('Helvetica', 8)
+        doc2.drawString(67.8, 791 - 133.0, '1000000001')
+        block1 = ['0,00'] * 17
+        block1[0] = '12.000.000,00'
+        block1[16] = '12.000.000,00'
+        for i, val in enumerate(block1):
+            doc2.drawRightString(587.1, 791 - (178.0 + i * 12.05), val)
+        block2 = ['0,00'] * 8
+        block2[0] = '480.000,00'
+        block2[1] = '480.000,00'
+        for i, val in enumerate(block2):
+            doc2.drawRightString(587.1, 791 - (393.0 + i * 12.05), val)
+        doc2.drawString(143.7, 791 - 494.0, 'De acuerdo con el artículo 10 del Decreto Reglamentario 836 de 1991, este Certificado es válido sin la firma autógrafa.')
+        doc2.showPage()
+        doc2.save()
+        split_nit_res = extract(two_row_nit, self.root, employment=True)
+        self.assertEqual(split_nit_res['state'], 'requiere_transcripcion')
+        self.assertIsNone(split_nit_res['fields']['issuer_nit']['value'])
+        self.assertEqual(split_nit_res['fields']['issuer_nit']['method'], 'no_detectado')
+
+    def test_bank_annual_certificate_and_savings_extracto_keep_absent_fields_undetected(self):
+        cert = self.root / 'bank-annual-cert.pdf'
+        c = canvas.Canvas(str(cert), pagesize=(612, 792))
+        c.setFont('Helvetica', 10)
+        c.drawString(382, 792 - 78, 'CERTIFICADO ANUAL DE RETENCIÓN EN LA')
+        c.drawString(398, 792 - 90, 'FUENTE E INFORMACIÓN ADICIONAL')
+        c.drawString(500, 792 - 110, 'Año Gravable')
+        c.setFont('Helvetica', 12)
+        c.drawString(520, 792 - 140, '2025')
+        c.setFont('Helvetica', 9)
+        c.drawString(450, 792 - 145, '2026')
+        c.drawString(104, 792 - 183, 'Agente Retenedor')
+        c.drawString(344, 792 - 183, 'NIT')
+        c.drawString(518, 792 - 183, 'D.V')
+        c.drawString(106, 792 - 200, 'Entidad Sintética S.A.')
+        c.drawString(330, 792 - 200, '900000001')
+        c.drawString(523, 792 - 200, '2')
+        c.drawString(477, 792 - 318, 'Número de Identificación')
+        c.drawString(503, 792 - 335, '1000000001')
+        c.drawString(105, 792 - 360, 'Saldo Disponible')
+        c.drawString(530, 792 - 360, 'A Diciembre 31')
+        c.drawString(29, 792 - 380, 'Saldo Cuenta Ahorros / Depósito de Bajo Monto*')
+        c.drawString(545, 792 - 380, '$ 42,850,000.00')
+        c.drawString(29, 792 - 420, 'Saldo Tarjeta De Crédito')
+        c.drawString(545, 792 - 420, '$ 1,200,000.00')
+        c.showPage()
+        c.save()
+
+        cert_res = extract(cert, self.root)
+        self.assertEqual(cert_res['state'], 'requiere_transcripcion')
+        self.assertEqual(cert_res['fields']['identity']['value'], '1000000001')
+        self.assertEqual(cert_res['fields']['year']['value'], '2025')
+        self.assertEqual(cert_res['fields']['issuer_nit']['value'], '900000001')
+        self.assertEqual(cert_res['fields']['date']['value'], '2025-12-31')
+        self.assertEqual(cert_res['fields']['balance']['value'], '4285000000')
+        for missing in ('account', 'currency', 'ownership', 'concept'):
+            self.assertEqual(cert_res['fields'][missing]['method'], 'no_detectado')
+
+        stmt = self.root / 'bank-savings-stmt.pdf'
+        s = canvas.Canvas(str(stmt), pagesize=(612, 792))
+        for page_num in (1, 2):
+            s.setFont('Helvetica', 9)
+            s.drawString(407, 792 - 75, 'ESTADO DE CUENTA')
+            s.drawString(332, 792 - 93, 'DESDE: 2025/09/30 HASTA: 2025/12/31')
+            s.drawString(332, 792 - 110, 'CUENTA DE AHORROS')
+            s.drawString(332, 792 - 127, 'NÚMERO 8000003812')
+            if page_num == 1:
+                s.drawString(288, 792 - 308, 'RESUMEN')
+                s.drawString(45, 792 - 366, 'SALDO ACTUAL')
+                s.drawString(220, 792 - 366, '$ 42,850,000.00')
+                s.drawString(330, 792 - 366, 'RETEFUENTE $ .00')
+            s.showPage()
+        s.save()
+
+        stmt_res = extract(stmt, self.root)
+        self.assertEqual(stmt_res['state'], 'requiere_transcripcion')
+        self.assertEqual(stmt_res['fields']['year']['value'], '2025')
+        self.assertEqual(stmt_res['fields']['date']['value'], '2025-12-31')
+        self.assertEqual(stmt_res['fields']['account']['value'], '8000003812')
+        self.assertEqual(stmt_res['fields']['balance']['value'], '4285000000')
+        for missing in ('identity', 'currency', 'ownership', 'concept'):
+            self.assertEqual(stmt_res['fields'][missing]['method'], 'no_detectado')
+
+        client_nit_cert = self.root / 'bank-client-nit-only.pdf'
+        cn = canvas.Canvas(str(client_nit_cert), pagesize=(612, 792))
+        cn.setFont('Helvetica', 10)
+        cn.drawString(382, 792 - 78, 'CERTIFICADO ANUAL DE RETENCIÓN EN LA')
+        cn.drawString(398, 792 - 90, 'FUENTE E INFORMACIÓN ADICIONAL')
+        cn.drawString(500, 792 - 110, 'Año Gravable')
+        cn.setFont('Helvetica', 12)
+        cn.drawString(520, 792 - 140, '2025')
+        cn.setFont('Helvetica', 9)
+        cn.drawString(104, 792 - 165, 'Titular Cliente')
+        cn.drawString(200, 792 - 165, 'NIT')
+        cn.drawString(230, 792 - 165, '800123456')
+        cn.drawString(104, 792 - 183, 'Agente Retenedor')
+        cn.drawString(240, 792 - 183, 'Cliente')
+        cn.drawString(344, 792 - 183, 'NIT')
+        cn.drawString(106, 792 - 200, 'Entidad Sintética S.A.')
+        cn.drawString(330, 792 - 200, '1000000001')
+        cn.drawString(477, 792 - 318, 'Número de Identificación')
+        cn.drawString(503, 792 - 335, '1000000001')
+        cn.drawString(105, 792 - 360, 'Saldo Disponible')
+        cn.drawString(530, 792 - 360, 'A Diciembre 31')
+        cn.drawString(29, 792 - 380, 'Saldo Cuenta Ahorros')
+        cn.drawString(545, 792 - 380, '$ 42,850,000.00')
+        cn.showPage()
+        cn.save()
+
+        client_nit_res = extract(client_nit_cert, self.root)
+        self.assertEqual(client_nit_res['state'], 'requiere_transcripcion')
+        self.assertNotIn('issuer_nit', client_nit_res['fields'])
+        self.assertEqual(client_nit_res['fields']['identity']['value'], '1000000001')
+        self.assertEqual(client_nit_res['fields']['balance']['value'], '4285000000')
+
 
 if __name__ == '__main__':
     unittest.main()
