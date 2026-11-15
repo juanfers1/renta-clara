@@ -1,0 +1,122 @@
+[
+  {
+    "id": "exogena_reporte_terceros",
+    "title": "Qué hacer si la Exógena no coincide",
+    "year": "2025",
+    "topics": ["exogena", "correccion_exogena"],
+    "keywords": ["exógena", "información reportada", "reportado por terceros", "no coincide", "dato incorrecto", "duplicado", "corregir exógena", "sugerida"],
+    "summary": "La Exógena reúne lo que otros reportaron sobre ti; ayuda a preparar la declaración, pero puede estar incompleta o contener errores. Contrástala con tus soportes de 2025. Si encuentras una inconsistencia, solicita la corrección al banco, empleador o persona que reportó: la DIAN no puede modificar ese reporte por ellos. La declaración debe reflejar tu situación real, aunque el reporte todavía no cambie.",
+    "sources": [{"title": "DIAN · Preparación 2025", "url": "https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/preparese-para-la-declaracion/", "section": "Información exógena, preguntas 7, 8 y 10"}],
+    "reviewed_on": "2026-11-14",
+    "scope": "personas naturales AG2025",
+    "followup": "¿Qué soporte necesito para revisar una diferencia en la Exógena?"
+  },
+  {
+    "id": "rut_y_firma",
+    "title": "Prepara tu acceso a la DIAN",
+    "year": "2025",
+    "topics": ["presentar", "documentos"],
+    "keywords": ["rut", "firma electrónica", "contraseña dian", "usuario dian", "habilitar cuenta", "primera vez"],
+    "summary": "Antes del trámite oficial, revisa que estés inscrito en el RUT y que tus datos estén actualizados. También necesitas tener habilitada tu cuenta y la firma electrónica en la DIAN. Haz la habilitación o recuperación directamente en el portal oficial. Estos pasos preparan tu acceso; por sí solos no significan que hayas firmado o presentado una declaración.",
+    "sources": [{"title": "DIAN · Preparación 2025", "url": "https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/preparese-para-la-declaracion/", "section": "RUT; usuario y firma electrónica"}],
+    "reviewed_on": "2026-11-14",
+    "scope": "personas naturales AG2025",
+    "followup": "¿Qué diferencia hay entre preparar el borrador y presentarlo?"
+  },
+  {
+    "id": "certificado_laboral",
+    "title": "Qué soportes reunir si eres empleado",
+    "year": "2025",
+    "topics": ["documentos", "empleadores"],
+    "keywords": ["documentos laborales", "certificado laboral", "ingresos y retenciones", "empleador", "formulario 220", "dos empleos", "qué documentos"],
+    "summary": "Si recibiste salarios en 2025, reúne los certificados de ingresos y retenciones de tus empleadores. Para revisar beneficios también pueden hacer falta soportes de salud, intereses de vivienda, aportes o dependientes, según tu situación. Tener un certificado no confirma automáticamente que un beneficio aplique: hay que revisar el concepto, los requisitos y el tratamiento que corresponde a tu caso.",
+    "sources": [{"title": "DIAN · Soportes 2025", "url": "https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/como-hacer-su-declaracion/", "section": "Documentos para ingresos y beneficios"}],
+    "reviewed_on": "2026-11-14",
+    "scope": "personas naturales AG2025",
+    "followup": "¿De dónde salen los ingresos laborales que muestra mi caso?"
+  },
+  {
+    "id": "soportes_patrimonio",
+    "title": "Qué respalda tus bienes y deudas",
+    "year": "2025",
+    "topics": ["documentos", "banco"],
+    "keywords": ["patrimonio", "bienes", "deudas", "extractos", "certificado bancario", "saldo diciembre", "cuentas bancarias"],
+    "summary": "Para reconstruir tu patrimonio al cierre de 2025, reúne soportes de lo que tenías y debías: saldos bancarios, inversiones, bienes y obligaciones. El documento adecuado depende del concepto; por ejemplo, un extracto de cierre puede respaldar una cuenta y un pagaré puede respaldar una deuda. Conserva los originales. La lectura de un archivo en la app no verifica su autenticidad.",
+    "sources": [{"title": "DIAN · Soportes 2025", "url": "https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/como-hacer-su-declaracion/", "section": "Documentos para determinar el patrimonio"}],
+    "reviewed_on": "2026-11-14",
+    "scope": "personas naturales AG2025",
+    "followup": "¿Cómo reviso de dónde sale el saldo de mi cuenta?"
+  },
+  {
+    "id": "declarar_y_pagar",
+    "title": "Declarar y pagar son pasos distintos",
+    "year": "2025",
+    "topics": ["obligacion", "resultado"],
+    "keywords": ["declarar y pagar", "tengo que pagar", "obligado a declarar", "me toca declarar", "saldo cero", "saldo a favor"],
+    "summary": "La obligación de declarar depende de tus condiciones y movimientos del año; no se decide solo mirando el salario. Presentar la declaración y pagar son pasos distintos. Después de elaborarla, puede corresponder un pago o resultar un saldo a favor. La estimación de Renta Clara no acredita ninguno de esos trámites.",
+    "sources": [{"title": "DIAN · Abecé 2025", "url": "https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/todo-lo-que-usted-debe-saber-sobre-renta/", "section": "Obligación y pago"}],
+    "reviewed_on": "2026-11-14",
+    "scope": "personas naturales AG2025",
+    "followup": "¿Qué información falta para revisar mi obligación de declarar?"
+  },
+  {
+    "id": "presentacion_oficial",
+    "title": "Del borrador a la presentación oficial",
+    "year": "2025",
+    "topics": ["presentar"],
+    "keywords": ["presentar declaración", "enviar a la dian", "radicar", "firmar", "formulario 210", "calendario", "fecha límite", "vencimiento"],
+    "summary": "Para el año gravable 2025, el calendario de presentación corresponde a 2026. Consulta el plazo aplicable en la DIAN. Revisa el formulario, fírmalo y preséntalo en su portal; si hay pago, sigue el trámite correspondiente. El resumen de Renta Clara sirve para preparar esa revisión y no reemplaza la presentación oficial.",
+    "sources": [{"title": "DIAN · Abecé 2025", "url": "https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/todo-lo-que-usted-debe-saber-sobre-renta/", "section": "Presentación; enlace a plazos"}, {"title": "DIAN · Preparación 2025", "url": "https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/preparese-para-la-declaracion/", "section": "Año gravable y presentación"}],
+    "reviewed_on": "2026-11-14",
+    "scope": "personas naturales AG2025",
+    "followup": "¿Qué debo revisar antes de firmar la declaración?"
+  },
+  {
+    "id": "delegacion_contador",
+    "title": "Si prefieres trabajar con un contador",
+    "year": "2025",
+    "topics": ["delegar"],
+    "keywords": ["contador", "delegar", "revisor", "apoderado", "que lo haga alguien", "no quiero hacerlo solo", "profesional"],
+    "summary": "Puedes organizar los soportes para que un contador prepare o revise tu declaración. Acuerden quién hará cada paso. Revisar un borrador no equivale a representar al contribuyente ante la DIAN: la representación exige las formalidades aplicables. La firma profesional obligatoria depende del caso. Una invitación dentro de Renta Clara no concede un poder tributario.",
+    "sources": [{"title": "DIAN · Estatuto Tributario", "url": "https://normograma.dian.gov.co/dian/compilacion/docs/estatuto_tributario.htm", "section": "Arts. 571, 572-1 y 596"}],
+    "reviewed_on": "2026-11-14",
+    "scope": "personas naturales AG2025",
+    "followup": "¿Qué debería preguntarle a mi contador antes de presentar?"
+  },
+  {
+    "id": "residencia_por_aclarar",
+    "title": "Aclara tu residencia fiscal primero",
+    "year": "2025",
+    "topics": ["residencia"],
+    "keywords": ["residencia fiscal", "vivo en el exterior", "extranjero", "fuera de colombia", "183 días", "doble residencia", "no residente"],
+    "summary": "Vivir fuera del país no basta para concluir que no eres residente fiscal colombiano. La norma considera permanencia y otras condiciones, con reglas particulares para nacionales y excepciones. Si tu situación incluye varios países, hay que aclararla antes de aplicar el cálculo laboral de esta app. Isa no determina tu residencia a partir de una frase.",
+    "sources": [{"title": "DIAN · Estatuto Tributario", "url": "https://normograma.dian.gov.co/dian/compilacion/docs/estatuto_tributario.htm", "section": "Art. 10"}],
+    "reviewed_on": "2026-11-14",
+    "scope": "personas naturales AG2025",
+    "followup": "¿Qué información debo reunir para revisar mi residencia fiscal?"
+  },
+  {
+    "id": "retenciones_del_ano",
+    "title": "Qué significa una retención",
+    "year": "2025",
+    "topics": ["retenciones"],
+    "keywords": ["retención", "retenciones", "ya me descontaron", "pagué impuesto en nómina", "por qué me retienen", "anticipo"],
+    "summary": "La retención permite recaudar el impuesto durante el año. Al liquidar renta, las retenciones correspondientes se restan del impuesto, con su respaldo. Que te hayan retenido no demuestra que la declaración esté presentada ni que ya no haya nada por revisar. En tu caso, verifica el año, el pagador y el certificado que respalda cada valor.",
+    "sources": [{"title": "DIAN · Estatuto Tributario", "url": "https://normograma.dian.gov.co/dian/compilacion/docs/estatuto_tributario.htm", "section": "Arts. 367, 373 y 374"}],
+    "reviewed_on": "2026-11-14",
+    "scope": "personas naturales AG2025",
+    "followup": "¿En qué certificado están las retenciones de mi caso?"
+  },
+  {
+    "id": "perfil_fuera_calculo",
+    "title": "Cuando el caso necesita otro tratamiento",
+    "year": "2025",
+    "topics": ["alcance"],
+    "keywords": ["honorarios", "independiente", "arriendos", "dividendos", "pensión", "herencia", "sucesión", "corregir declaración", "sanción", "intereses de mora", "fuera del cálculo", "qué situaciones"],
+    "summary": "Pensiones, dividendos, ganancias ocasionales y correcciones tienen tratamientos que no se resuelven agregándolos como salario. El cálculo actual de Renta Clara cubre un perfil laboral acotado de 2025. Si tienes otros ingresos o necesitas corregir una declaración, podemos organizar la información y señalar preguntas, pero no presentar una estimación laboral como cálculo completo de tu situación.",
+    "sources": [{"title": "DIAN · Abecé 2025", "url": "https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/todo-lo-que-usted-debe-saber-sobre-renta/", "section": "Cédulas; ganancias ocasionales; correcciones"}],
+    "reviewed_on": "2026-11-14",
+    "scope": "personas naturales AG2025",
+    "followup": "¿Qué situaciones están fuera del cálculo actual?"
+  }
+]

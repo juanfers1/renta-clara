@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 import annual
+import isa
 from extraction import ANNUAL_PRIVATE_KINDS, EMPLOYMENT_KINDS, EMPLOYMENT_SCHEMA, FILING_RECEIPT
 from store import Store, uid, digest, money
 from worker import IsolatedWorker, WorkerUnavailable
@@ -581,17 +582,36 @@ class Handler(BaseHTTPRequestHandler):
         raise LookupError()
 
     def answer_guide(self, db, case_id, data):
-        user = self.require(db, True)["user_id"]
-        if not annual.supported(self.server.store.own_case(db, user, case_id)):
-            raise LookupError()
-        question = data.get("question")
-        if not isinstance(question, str) or not 3 <= len(question.strip()) <= 300:
-            raise ValueError("Escribe una pregunta de 3 a 300 caracteres.")
-        model_topic = self.server.guide.topic(question) if self.server.guide else None
         db.execute("BEGIN")
-        self.require(db, True)
-        snap = self.server.store.snapshot(db, user, case_id)
-        return (200, annual.answer(snap, model_topic or annual.default_topic(question), model_topic is not None))
+        session = self.require(db, True)
+        user = session["user_id"]
+        store = self.server.store
+        case = store.own_case(db, user, case_id)
+        if not annual.supported(case):
+            raise LookupError()
+        question, goal, focus, previous, previous_amount, previous_guidance = isa.options(data)
+        topic = isa.select_topic(question, goal, focus, previous, case["year"])
+        snap = store.snapshot(db, user, case_id)
+        guide = self.server.guide
+        if not guide:
+            return (200, isa.answer(snap, topic, goal, question, previous_amount=previous_amount, previous_guidance=previous_guidance))
+
+        # Release the read transaction before waiting on local inference.
+        sanitized_state = isa.isa_context.model_state(snap, topic, previous_guidance)
+        db.commit()
+        model = (guide.respond(question, goal, focus, previous, topic, snap["annual"], sanitized_state)
+                 if isinstance(guide, isa.LocalGuide)
+                 else guide.respond(question, goal, focus, previous, topic, snap["annual"]))
+        db.execute("BEGIN")
+        if self.require(db, True)["user_id"] != user:
+            raise PermissionError("La sesión cambió. Actualiza la página e intenta de nuevo.")
+        store.own_case(db, user, case_id)
+        latest = store.snapshot(db, user, case_id)
+        if snap["revision"] != latest["revision"] or annual.evidence_stamp(snap) != annual.evidence_stamp(latest):
+            return (409, {"error": "Tus soportes cambiaron. Vuelve a preguntar con los datos actualizados."})
+        if model and (not focus or model[0] == focus):
+            return (200, isa.answer(latest, model[0], goal, question, model[1], previous_amount, previous_guidance))
+        return (200, isa.answer(latest, topic, goal, question, previous_amount=previous_amount, previous_guidance=previous_guidance))
 
     def inspect_exogena(self, db, user, case_id, data):
         from exogena_reader import REPORT_SCHEMA
@@ -767,7 +787,8 @@ if __name__ == "__main__":
     parser.add_argument("--worker-image", default="renta-clara-worker:local")
     parser.add_argument("--tls-cert", type=Path)
     parser.add_argument("--tls-key", type=Path)
-    parser.add_argument("--guide-port", type=int, help="Puerto de llama-server local para la demo con Qwen.")
+    parser.add_argument("--guide-port", type=int, help="Puerto del servidor compatible con OpenAI en este equipo.")
+    parser.add_argument("--guide-model", default="renta-clara-qwen", help="Identificador del modelo local de Isa.")
     args = parser.parse_args()
     protected = (args.vault_image, args.vault_mount, args.worker_socket, args.tls_cert, args.tls_key)
     if any(protected) and (not all(protected) or args.data_dir):
@@ -787,7 +808,7 @@ if __name__ == "__main__":
                 tls.minimum_version = ssl.TLSVersion.TLSv1_2
                 tls.load_cert_chain(args.tls_cert, args.tls_key)
                 processor = IsolatedWorker(args.worker_socket, args.worker_image)
-            guide = annual.LocalGuide(args.guide_port) if args.guide_port is not None else None
+            guide = isa.LocalGuide(args.guide_port, args.guide_model, os.environ.get("RENTA_CLARA_GUIDE_API_KEY")) if args.guide_port is not None else None
             with make_server(args.port, data_dir, tls=tls, processor=processor, guide=guide) as server:
                 print(f"Renta Clara · {'modo protegido' if tls else 'desarrollo local'} · {server.scheme}://127.0.0.1:{server.server_port}", flush=True)
                 def stop(*_):
