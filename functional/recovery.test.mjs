@@ -402,3 +402,74 @@ test('signCheck and signTask refuse to confirm incomplete or duplicate certifica
   assert.equal(validRes.counts.coincide,4);
   assert.match(validRes.message,/las cifras que revisé coinciden/);
 });
+
+test('pesos parses Colombian pesos formatting and rejects invalid inputs',()=>{
+  const h=harness(async()=>response(200,{}));
+  assert.equal(h.run("pesos('70.000.000')"),'7000000000');
+  assert.equal(h.run("pesos('$ 1.200.000,50')"),'120000050');
+  assert.equal(h.run("pesos('')"),null);
+  assert.throws(()=>h.run("pesos('abc')"),/Escribe los valores en pesos/);
+});
+
+test('Antes de firmar detects missing-employer withholding, explains balance delta, and sets Isa stage',()=>{
+  const h=harness(async()=>response(200,{}));
+  h.run(`snap={
+    case:{id:'example',identity:'1000000001',year:'2025',label:'Caso sintético',role:'owner'},
+    documents:[],exogena_comparison:{comparable:false},
+    annual:{
+      profile:'two',
+      totals:{wages:'7000000000',withholding:'120000000'},
+      issue:null,
+      tax_revision:1,
+      tax:{step:'resultado',facts:{},screening:{status:'ok',criteria:[]},estimate:{kind:'a_favor',amount:'120000000'},reason:null},
+      intake:{payroll:[
+        {name:'Norte Ejemplo SAS',nit:'9001',rows:[{cents:'4000000000'}]},
+        {name:'Nube Ejemplo SAS',nit:'9002',rows:[{cents:'3000000000'}]}
+      ]},
+      certificates:[
+        {id:'c1',kind:'employment_first',confirmed:{issuer_nit:{value:'9001'},gross:{value:'4000000000'},health:{value:'160000000'},pension:{value:'160000000'},withholding:{value:'40000000'}}},
+        {id:'c2',kind:'employment_second',confirmed:{issuer_nit:{value:'9002'},gross:{value:'3000000000'},health:{value:'120000000'},pension:{value:'120000000'},withholding:{value:'80000000'}}}
+      ]
+    }
+  };`);
+
+  assert.match(h.run('signForm(syncSign())'),/data-sign-sample/);
+  const stage3Html=h.run("annualPage(['caso','example','mi-anio','antes-de-firmar'])");
+  assert.match(stage3Html,/id="isa-dialog"[^>]*data-stage="3"/);
+  assert.match(stage3Html,/¿Cómo se calculó mi saldo estimado\?/);
+
+  h.run("Object.assign(syncSign(),{values:{gross:'7000000000',contributions:'560000000',withholding:'40000000',balance:'40000000',balance_kind:'a_favor'},facts:['dependientes','compras'],compared:true});");
+  const explained=h.run('signCheck(signDraft,snap.annual)');
+  assert.equal(explained.counts.coincide,2);
+  assert.equal(explained.counts.difiere,2);
+  assert.equal(explained.counts.sin_soporte,0);
+  const by=Object.fromEntries(explained.lines.map(line=>[line.key,line]));
+  assert.equal(by.gross.reported,7000000000n);
+  assert.equal(by.withholding.missing,1);
+  assert.equal(by.withholding.delta,-80000000n);
+  assert.equal(by.balance.explained,true);
+  assert.equal(explained.questions.length,3);
+  assert.match(explained.message,/tengo 3 preguntas/);
+  assert.match(explained.message,/Nube Ejemplo SAS/);
+  assert.match(explained.message,/dependientes económicos/);
+  assert.match(explained.message,/beneficio del 1 %/);
+
+  const resHtml=h.run('signResult(signDraft)');
+  assert.match(resHtml,/2 cifras coinciden · 2 no coinciden/);
+  assert.match(resHtml,/Salarios reportados a la DIAN<\/dt><dd>\$ 70\.000\.000<\/dd>/);
+  assert.match(resHtml,/Nube Ejemplo SAS/);
+  assert.match(resHtml,/Con menos retenciones, el saldo a pagar sube/);
+  assert.match(resHtml,/El saldo cambia en el mismo valor que las retenciones que faltan/);
+  assert.match(resHtml,/id="sign-message-text"/);
+
+  h.run("signDraft.values.balance='50000000';signDraft.values.balance_kind='a_pagar';");
+  const unexplained=h.run('signCheck(signDraft,snap.annual)');
+  const unexplainedBy=Object.fromEntries(unexplained.lines.map(line=>[line.key,line]));
+  assert.equal(unexplainedBy.balance.explained,false);
+  assert.equal(unexplained.questions.length,4);
+  assert.match(unexplained.message,/¿Qué otros conceptos se incluyeron\?/);
+
+  h.run("snap.case.identity='1000000099';snap.annual.tax.estimate=null;");
+  assert.doesNotMatch(h.run('signForm(syncSign())'),/data-sign-sample/);
+  assert.match(h.run("annualPage(['caso','example','mi-anio','antes-de-firmar'])"),/id="isa-dialog"[^>]*data-stage="2"/);
+});

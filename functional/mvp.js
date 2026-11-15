@@ -769,6 +769,7 @@ function annualPage(parts){
     title='Tu constancia';
     task=annualReceipt(receipt,parts[4]==='cambiar');
   }else if(signPage){
+    stage=tax?.estimate?3:totals?2:1;
     title='Antes de firmar';
     task=signTask();
   }else if(editProfile){
