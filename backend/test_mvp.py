@@ -599,6 +599,52 @@ class MVPTests(unittest.TestCase):
         self.assertEqual(first["id"], second["id"])
         self.assertEqual(len(self.snap()["versions"]), 1)
 
+    def test_reuploading_same_pdf_from_older_reader_reprocesses_and_creates_version(self):
+        first = self.a.upload(self.case, "bank")[1]
+        with self.server.store.connect() as db:
+            old = db.execute("SELECT extracted FROM docs WHERE id=?", (first["id"],)).fetchone()
+            stale = json.loads(old["extracted"])
+            stale.pop("esquema", None)
+            stale["state"] = "requiere_transcripcion"
+            stale["fields"] = {k: {"raw": "", "value": None, "page": None, "bbox": None, "method": "no_detectado"} for k in stale["fields"]}
+            db.execute("UPDATE docs SET extracted=? WHERE id=?", (json.dumps(stale), first["id"]))
+
+        status, reprocessed, _ = self.a.upload(self.case, "bank")
+        self.assertEqual(status, 201)
+        self.assertFalse(reprocessed["duplicate"])
+        self.assertNotEqual(reprocessed["id"], first["id"])
+        versions = [d for d in self.snap()["versions"] if d["kind"] == "bank"]
+        self.assertEqual(len(versions), 2)
+        self.assertEqual(versions[0]["extracted"]["fields"]["balance"]["value"], "4285000000")
+
+        dup_status, duplicate, _ = self.a.upload(self.case, "bank")
+        self.assertEqual(dup_status, 200)
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(duplicate["id"], reprocessed["id"])
+
+        emp_case = self.a.request("/api/cases", {
+            "identity": "1000000001", "year": "2025", "label": "Reproceso 220", "workflow": "exogena",
+        })[1]["id"]
+        self.a.request(f"/api/cases/{emp_case}/annual-profile", {"employments": "one"})
+        sample = (ROOT / "samples/empleo-1-sintetico.pdf").read_bytes()
+        emp_first = self.a.upload(emp_case, "employment_first", sample)[1]
+        with self.server.store.connect() as db:
+            old_emp = db.execute("SELECT extracted FROM docs WHERE id=?", (emp_first["id"],)).fetchone()
+            stale_emp = json.loads(old_emp["extracted"])
+            stale_emp.pop("esquema", None)
+            stale_emp["esquema_laboral"] = 2
+            stale_emp["state"] = "requiere_transcripcion"
+            stale_emp["fields"] = {k: {"raw": "", "value": None, "page": None, "bbox": None, "method": "no_detectado"} for k in stale_emp["fields"]}
+            db.execute("UPDATE docs SET extracted=? WHERE id=?", (json.dumps(stale_emp), emp_first["id"]))
+
+        emp_status, emp_new, _ = self.a.upload(emp_case, "employment_first", sample)
+        self.assertEqual(emp_status, 201)
+        self.assertFalse(emp_new["duplicate"])
+        self.assertNotEqual(emp_new["id"], emp_first["id"])
+        cert = self.a.request(f"/api/cases/{emp_case}")[1]["annual"]["certificates"][0]
+        self.assertEqual(cert["id"], emp_new["id"])
+        self.assertEqual(cert["extracted"]["fields"]["wages"]["value"], "3840000000")
+
     def test_corrections_preserve_original_and_invalidate_preparation(self):
         snap = self.ready()
         self.context("proposal")

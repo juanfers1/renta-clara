@@ -412,27 +412,137 @@ function annualUpload(kind){
     <button class="button primary lime" type="submit">Cargar certificado</button></form>`;
 }
 
+const employmentFieldHints={
+  identity:'Casilla 25 · Número de identificación (sin puntos).',
+  year:'Encabezado «Año gravable» en la parte superior del certificado (ej. 2025).',
+  issuer_nit:'Casilla 5 · NIT del empleador (sin dígito de verificación o separado por guion).',
+  wages:'Casilla 36 · Pagos por salarios (si dice 0,00 escribe 0).',
+  withholding:'Casilla 60 · Retención en la fuente (si dice 0,00 escribe 0).',
+  gross:'Casilla 52 · Total ingresos brutos (Sume 36 a 51).',
+  health:'Casilla 53 · Aportes obligatorios por salud.',
+  pension:'Casilla 54 · Aportes obligatorios a fondos de pensiones.',
+};
+
+function findDocById(id){
+  return snap?.documents?.find(d=>d.id===id)??snap?.versions?.find(d=>d.id===id)??snap?.annual?.certificates?.find(d=>d.id===id)??(snap?.annual?.receipt?.id===id?snap.annual.receipt:null);
+}
+
+function sourceHighlight(doc, page, key){
+  if(!doc||!key)return '';
+  const field=doc.extracted?.fields?.[key], confirmed=doc.confirmed?.[key], dimensions=doc.extracted?.pages?.[page-1];
+  const corrected=confirmed&&(confirmed.value!==field?.value||confirmed.page!==field?.page);
+  const box=(dimensions?.width&&dimensions?.height&&field?.page===page&&!corrected&&Array.isArray(field?.bbox))?field.bbox:null;
+  if(!box)return '';
+  return `<span class="source-highlight" aria-hidden="true" style="left:${100*Math.max(0,box[0]-4)/dimensions.width}%;top:${100*Math.max(0,box[1]-5)/dimensions.height}%;width:${100*(box[2]-box[0]+8)/dimensions.width}%;height:${100*(box[3]-box[1]+10)/dimensions.height}%"></span>`;
+}
+
+function inlinePdfViewer(doc, initialPage=1, focusKey=''){
+  const total=Math.max(1,doc.extracted?.pages?.length||1);
+  const page=Math.min(total,Math.max(1,Number(initialPage)||1));
+  const highlight=sourceHighlight(doc,page,focusKey);
+  return `<aside class="inline-pdf-pane" data-inline-viewer="${doc.id}" data-inline-page="${page}" data-inline-total="${total}" data-inline-key="${esc(focusKey)}" data-inline-zoom="1" aria-label="Vista previa del PDF original">
+    <div class="inline-pdf-toolbar">
+      <div class="inline-pdf-nav">
+        <button class="button secondary inline-pdf-btn" type="button" data-inline-page-change="-1" ${page<=1?'disabled':''}>Anterior</button>
+        <span class="inline-pdf-counter">Página <strong data-inline-page-label>${page}</strong> de ${total}</span>
+        <button class="button secondary inline-pdf-btn" type="button" data-inline-page-change="1" ${page>=total?'disabled':''}>Siguiente</button>
+      </div>
+      <div class="inline-pdf-tools">
+        <button class="button secondary inline-pdf-btn" type="button" data-inline-zoom="toggle">Ampliar</button>
+        <button class="mvp-link quiet-button" type="button" data-source="${doc.id}" data-page="${page}" ${focusKey?`data-key="${esc(focusKey)}"`:''}>Abrir en ventana</button>
+      </div>
+    </div>
+    <div class="inline-pdf-stage" tabindex="0" role="region" aria-label="Página original del PDF">
+      <div class="mvp-page-image inline-pdf-frame" data-inline-frame>
+        <img src="/api/documents/${doc.id}/page/${page}" alt="Página ${page} del PDF ${esc(doc.name)}">${highlight}
+      </div>
+    </div>
+    <p class="mvp-status inline-pdf-caption">Vista directa del PDF sin salir de esta pantalla. Usa «Ampliar» para acercar cifras pequeñas.</p>
+  </aside>`;
+}
+
+function updateInlinePdf(pane, doc, nextPage, nextKey, nextZoom){
+  if(!pane||!doc)return;
+  const total=Math.max(1,Number(pane.dataset.inlineTotal)||doc.extracted?.pages?.length||1);
+  const page=Math.min(total,Math.max(1,Number(nextPage)||1));
+  const key=nextKey!==undefined?nextKey:(pane.dataset.inlineKey||'');
+  const zoom=nextZoom!==undefined?nextZoom:(Number(pane.dataset.inlineZoom)||1);
+  pane.dataset.inlinePage=String(page);
+  pane.dataset.inlineKey=key;
+  pane.dataset.inlineZoom=String(zoom);
+  const frame=pane.querySelector('[data-inline-frame]');
+  if(frame){
+    frame.innerHTML=`<img src="/api/documents/${doc.id}/page/${page}" alt="Página ${page} del PDF ${esc(doc.name)}">${sourceHighlight(doc,page,key)}`;
+    frame.style.width=zoom>1?'180%':'';
+    frame.style.maxWidth=zoom>1?'none':'';
+  }
+  const label=pane.querySelector('[data-inline-page-label]');
+  if(label)label.textContent=String(page);
+  const prev=pane.querySelector('[data-inline-page-change="-1"]');
+  const next=pane.querySelector('[data-inline-page-change="1"]');
+  if(prev)prev.disabled=page<=1;
+  if(next)next.disabled=page>=total;
+  const zoomBtn=pane.querySelector('[data-inline-zoom]');
+  if(zoomBtn)zoomBtn.textContent=zoom>1?'Reducir':'Ampliar';
+  const openBtn=pane.querySelector('[data-source]');
+  if(openBtn){openBtn.dataset.page=String(page);if(key)openBtn.dataset.key=key;else delete openBtn.dataset.key;}
+}
+
+function syncFieldPage(input, updateViewer=false){
+  const box=input?.closest?.('.field-box,.annual-field');
+  if(!box)return;
+  const value=input.value;
+  const source=box.querySelector('[data-source]');
+  if(source)source.dataset.page=value;
+  const goto=box.querySelector('[data-inline-goto]');
+  if(goto)goto.dataset.page=value||'1';
+  if(updateViewer){
+    const pane=app.querySelector('[data-inline-viewer]');
+    const doc=findDocById(pane?.dataset.inlineViewer);
+    const total=doc?.extracted?.pages?.length||1;
+    const nextPage=Number(value);
+    if(pane&&doc&&Number.isInteger(nextPage)&&nextPage>=1&&nextPage<=total){
+      updateInlinePdf(pane,doc,nextPage,input.name.replace(/_page$/,''));
+    }
+  }
+}
+
+function fieldStatusBadge(original, confirmed){
+  if(original?.value!=null&&original?.page)return `<span class="field-badge field-badge-ok">Detectado · p. ${original.page}</span>`;
+  if(confirmed?.value!=null)return `<span class="field-badge field-badge-confirmed">Transcrito · p. ${confirmed.page||'?'}</span>`;
+  if(original?.method==='ambiguo')return '<span class="field-badge field-badge-warn">Ambiguo · revisar</span>';
+  return '<span class="field-badge field-badge-pending">Por transcribir</span>';
+}
+
 function annualFields(doc, editing, onlyTax){
   const needsEntry=editing||onlyTax||doc.extracted.state!=='datos_extraidos';
   const source=`<button class="mvp-link quiet-button" type="button" data-source="${doc.id}">Abrir certificado</button>`;
+  const keys=Object.keys(employmentLabels);
+  const entryKeys=keys.filter(key=>!onlyTax||(key in employmentTaxLabels));
+  const detectedCount=entryKeys.filter(key=>doc.extracted.fields[key]?.value!=null).length;
+  const missingCount=entryKeys.length-detectedCount;
+  const priorReason=Object.values(doc.confirmed||{}).find(entry=>entry?.reason)?.reason||'';
+  const requireReason=needsEntry&&(missingCount>0||editing);
+  const firstPage=doc.confirmed?.gross?.page??doc.extracted.fields?.wages?.page??1;
   const fields=Object.entries(employmentLabels).map(([key,label])=>{
     const original=doc.extracted.fields[key], current=doc.confirmed?.[key], optional=key in employmentTaxLabels;
     const value=current?.entered??(optional&&!needsEntry&&original?.value==null?'':original?.raw??'');
     const page=current?.page??original?.page??(doc.extracted.pages.length===1?1:'');
     if(needsEntry&&(!onlyTax||optional)){
-      return `<div class="annual-field"><label>${label}<input name="${key}" value="${esc(value)}" inputmode="${optional||['wages','withholding'].includes(key)?'decimal':'numeric'}" maxlength="120" ${!optional||onlyTax?'required':''}></label>
-        <label>Página<input type="number" name="${key}_page" value="${page}" min="1" max="${doc.extracted.pages.length}" ${!optional||onlyTax?'required':''}></label></div>`;
+      return `<div class="annual-field"><div class="annual-field-main"><div class="annual-field-head"><label for="annual-${doc.id}-${key}">${label}</label>${fieldStatusBadge(original,current)}</div><input id="annual-${doc.id}-${key}" name="${key}" value="${esc(value)}" inputmode="${optional||['wages','withholding'].includes(key)?'decimal':'numeric'}" maxlength="120" ${!optional||onlyTax?'required':''}><small>${employmentFieldHints[key]||''}</small></div>
+        <div class="annual-field-page"><label>Página<input type="number" name="${key}_page" value="${page}" min="1" max="${doc.extracted.pages.length}" ${!optional||onlyTax?'required':''}></label>${doc.extracted.pages.length>1||original?.page?`<button class="mvp-link quiet-button" type="button" data-inline-goto="${key}" data-page="${page||1}">Ver en PDF</button>`:''}</div></div>`;
     }
     const display=onlyTax||(optional&&!value)?'':`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`;
     return `${display}<input type="hidden" name="${key}" value="${esc(value)}"><input type="hidden" name="${key}_page" value="${page}">`;
   }).join('');
-  return `<p class="annual-filename">${esc(doc.name)} · ${doc.extracted.pages.length} pág.</p>${source}
-    <p>${needsEntry?'Escribe solo lo que puedas leer en el PDF. Si un dato falta, pide otra copia del certificado.':'Compara estos datos con el certificado. Al confirmarlos podremos usarlos en tu borrador.'}</p>
+  return `<p class="annual-filename">${esc(doc.name)} · ${doc.extracted.pages.length} pág.${needsEntry&&missingCount?` · <strong>${detectedCount} de ${entryKeys.length} detectados (${missingCount} por transcribir)</strong>`:''}</p>${needsEntry?'':source}
+    <p>${needsEntry?'Mira el PDF aquí mismo y escribe solo lo legible. Si falta un dato en el documento, pide otra copia al empleador.':'Compara estos datos con el certificado. Al confirmarlos podremos usarlos en tu borrador.'}</p>
+    ${needsEntry?inlinePdfViewer(doc,firstPage,entryKeys.find(k=>doc.extracted.fields[k]?.page===firstPage)||''):''}
     <form class="mvp-form" data-form="annual-fields" data-doc="${doc.id}" data-return="${onlyTax?'calculo':'mi-anio'}">
-      ${needsEntry?`<div class="annual-fields">${fields}</div><label>Motivo, si transcribes o corriges<input name="reason" minlength="5" maxlength="500"></label>`:
+      ${needsEntry?`<div class="annual-fields">${fields}</div><label>Motivo, si transcribes o corriges<input name="reason" value="${esc(priorReason)}" minlength="5" maxlength="500" placeholder="Ej.: transcrito desde el Formulario 220 original en PDF" ${requireReason?'required':''}><small>${missingCount?'Requerido (mínimo 5 caracteres) cuando transcribes campos que no se detectaron automáticamente.':'Requerido si modificas alguna cifra detectada.'}</small></label>`:
         `<dl class="annual-values">${fields}</dl>`}
       <button class="button primary lime" type="submit">Confirmar datos</button>
-    </form><div class="annual-secondary">${needsEntry?'':`<a class="mvp-link" href="${href('mi-anio/editar/'+doc.kind)}">Corregir un dato</a>`}
+    </form><div class="annual-secondary">${needsEntry?source:`<a class="mvp-link" href="${href('mi-anio/editar/'+doc.kind)}">Corregir un dato</a>`}
       <a class="mvp-link" href="${href('mi-anio/cambiar/'+doc.kind)}">Usar otro PDF</a></div>`;
 }
 
@@ -1246,10 +1356,16 @@ function fieldsPage(id){
   if(!isOwner())return `<h1>Solo el titular confirma los campos.</h1><p>Tu acceso permite inspeccionar fuentes y registrar observaciones, no cambiar cifras.</p>${action('Ver soportes',href('documentos'))}`;
   const doc=snap.documents.find(d=>d.id===id);
   if(!doc)return `<p class="mvp-error">Esta versión ya no es actual o no pertenece al caso.</p>${action('Ver soportes',href('documentos'))}`;
-  return `${heading('Primero, confirma la fuente.','Los campos extraídos no están verificados. Revisa el PDF, corrige lo necesario y conserva el motivo del cambio.','scan')}<section class="mvp-card"><div class="mvp-doc-header">${pictogram(doc.kind==='bank'?'bank':'file')}<div><h2>${kinds[doc.kind]} · v${doc.version}</h2><span class="mvp-status">${esc(doc.name)} · ${doc.extracted.pages.length} página(s)</span></div></div><div class="mvp-actions"><button class="button secondary" data-source="${doc.id}">Abrir documento completo</button></div>${doc.extracted.state==='requiere_transcripcion'?'<div class="mvp-notice" role="status"><strong>Lectura limitada: faltan campos legibles o inequívocos.</strong>Este corte no usa OCR ni infiere importes. Inspecciona el original; transcribe solo lo legible con página y motivo, o carga otra copia. Un dato no detectado no equivale a cero.</div>':''}<p class="mvp-notice">El original y cada confirmación se conservan. Si transcribes o corriges un campo, indica página y motivo. Solo tú confirmas esta lectura; no es una verificación profesional.</p><form class="mvp-form" data-form="fields" data-doc="${doc.id}"><div class="field-grid">${Object.entries(labels).map(([key,label])=>{
+  const requiredKeys=Object.keys(labels).filter(key=>key!=='issuer_nit');
+  const detectedCount=requiredKeys.filter(key=>doc.extracted.fields[key]?.value!=null).length;
+  const missingCount=requiredKeys.length-detectedCount;
+  const firstPage=doc.confirmed?.balance?.page??doc.extracted.fields?.balance?.page??Object.values(doc.extracted.fields||{}).find(f=>f?.page)?.page??1;
+  const firstKey=doc.extracted.fields?.balance?.page===firstPage?'balance':(Object.entries(doc.extracted.fields||{}).find(([,f])=>f?.page===firstPage)?.[0]||'');
+  const listForKey=key=>key==='currency'?' list="dl-currency"':key==='ownership'?' list="dl-ownership"':key==='concept'?' list="dl-concept"':'';
+  return `${heading('Primero, confirma la fuente.','Los campos extraídos no están verificados. Revisa el PDF a la par, transcribe o corrige lo necesario y conserva el motivo del cambio.','scan')}<section class="mvp-card"><div class="mvp-doc-header">${pictogram(doc.kind==='bank'?'bank':'file')}<div><h2>${kinds[doc.kind]} · v${doc.version}</h2><span class="mvp-status">${esc(doc.name)} · ${doc.extracted.pages.length} página(s) · <strong>${detectedCount} de ${requiredKeys.length} detectados</strong>${missingCount?` · ${missingCount} por transcribir`:''}</span></div></div>${doc.extracted.state==='requiere_transcripcion'?'<div class="mvp-notice" role="status"><strong>Lectura limitada: faltan campos legibles o inequívocos.</strong>Este corte no usa OCR ni infiere importes. Inspecciona el original; transcribe solo lo legible con página y motivo, o carga otra copia. Un dato no detectado no equivale a cero.</div>':''}<p class="mvp-notice">El original y cada confirmación se conservan. Si transcribes o corriges varios campos desde el PDF, basta con indicar un motivo general arriba (o uno propio por campo). Solo tú confirmas esta lectura; no es una verificación profesional.</p><div class="fields-workspace"><div class="fields-form-col"><form class="mvp-form" data-form="fields" data-doc="${doc.id}"><datalist id="dl-currency"><option value="COP"></datalist><datalist id="dl-ownership"><option value="100%"><option value="50%"><option value="25%"></datalist><datalist id="dl-concept"><option value="saldo_cuenta"><option value="patrimonio_total"><option value="otro"></datalist>${doc.extracted.state==='requiere_transcripcion'?`<label class="general-reason-box">Motivo general para campos transcritos o corregidos<input name="general_reason" minlength="5" maxlength="500" placeholder="Ej.: transcrito del certificado o extracto original en PDF"><small>Se aplicará automáticamente a los campos donde no escribas un motivo individual (mínimo 5 caracteres).</small></label>`:''}<div class="field-grid">${Object.entries(labels).map(([key,label])=>{
     const original=doc.extracted.fields[key]??{raw:'',page:null,method:'no_detectado'}, confirmed=doc.confirmed?.[key], value=confirmed?.entered??original.raw, page=confirmed?.page??original.page??'';
-    return `<div class="field-box"><label>${label}<input name="${key}" value="${esc(value)}" ${key==='issuer_nit'?'':'required'} ${key==='balance'?'inputmode="decimal"':key==='identity'||key==='account'||key==='year'?'inputmode="numeric"':''} maxlength="120"></label><small>Original: ${original.raw?esc(original.raw):original.method==='ambiguo'?'Etiqueta ambigua; transcribe desde el PDF':'No detectado'}${original.page?' · p. '+original.page:''}</small><div class="field-page"><label>Página<input name="${key}_page" type="number" min="1" max="${doc.extracted.pages.length}" value="${page}" placeholder="Indica la página" ${key==='issuer_nit'?'':'required'}></label><button class="mvp-link quiet-button" type="button" data-source="${doc.id}" data-key="${key}" data-page="${page}">Inspeccionar fuente</button></div>${page?'':'<small>La página no se detectó: búscala en el documento e indícala.</small>'}<label class="reason-field">Motivo, si corriges o transcribes<input name="${key}_reason" value="${esc(confirmed?.reason??'')}" maxlength="500" placeholder="Ej.: leído de la página original"></label>${key==='issuer_nit'?'<small>Busca el NIT de la entidad de la cuenta. Si el PDF no lo indica, deja este campo vacío y solicita otro soporte. El cotejo quedará pendiente.</small>':key==='concept'?'<small>saldo_cuenta · patrimonio_total · otro. Solo saldo_cuenta permite esta comparación.</small>':key==='ownership'?'<small>100%, 50% o 25%. Titularidad parcial requiere otro alcance.</small>':key==='date'?'<small>Formato AAAA-MM-DD.</small>':key==='balance'?'<small>Formato colombiano: 42.850.000,00. Vacío no equivale a cero.</small>':''}</div>`;
-  }).join('')}</div><label class="checkbox-label"><input type="checkbox" name="ack" required><span>Contrasté estos campos con sus páginas originales. Entiendo que confirmar la lectura no verifica autenticidad ni corrección tributaria.</span></label><div class="mvp-actions"><button class="button primary lime">Guardar confirmación de campos</button><a class="mvp-link" href="${href('documentos')}">Volver a soportes</a></div></form>${doc.history.length?`<details class="mvp-audit"><summary>Historial de confirmaciones (${doc.history.length})</summary>${doc.history.map(r=>`<p>${new Date(r.created*1000).toLocaleString('es-CO')} · saldo ${money(r.fields.balance.value)} · p. ${r.fields.balance.page} · ${esc(r.fields.balance.reason||'Lectura confirmada sin cambio')}</p>`).join('')}</details>`:''}</section>`;
+    return `<div class="field-box"><div class="field-box-head"><label for="field-${doc.id}-${key}">${label}</label>${fieldStatusBadge(original,confirmed)}</div><input id="field-${doc.id}-${key}" name="${key}" value="${esc(value)}" ${key==='issuer_nit'?'':'required'}${listForKey(key)} ${key==='balance'?'inputmode="decimal"':key==='identity'||key==='account'||key==='year'?'inputmode="numeric"':''} maxlength="120"><small>Original: ${original.raw?esc(original.raw):original.method==='ambiguo'?'Etiqueta ambigua; transcribe desde el PDF':'No detectado'}${original.page?' · p. '+original.page:''}</small><div class="field-page"><label>Página<input name="${key}_page" type="number" min="1" max="${doc.extracted.pages.length}" value="${page}" placeholder="Indica la página" ${key==='issuer_nit'?'':'required'}></label><button class="mvp-link quiet-button" type="button" data-source="${doc.id}" data-key="${key}" data-page="${page}">Inspeccionar fuente</button>${page||doc.extracted.pages.length>1?`<button class="mvp-link quiet-button" type="button" data-inline-goto="${key}" data-page="${page||1}">Ver en panel</button>`:''}</div>${page?'':'<small>La página no se detectó: búscala en el documento e indícala.</small>'}<label class="reason-field">Motivo, si corriges o transcribes<input name="${key}_reason" value="${esc(confirmed?.reason??'')}" maxlength="500" placeholder="Opcional si ya llenaste el motivo general"></label>${key==='issuer_nit'?'<small>Busca el NIT de la entidad de la cuenta. Si el PDF no lo indica, deja este campo vacío y solicita otro soporte. El cotejo quedará pendiente.</small>':key==='concept'?'<small>saldo_cuenta · patrimonio_total · otro. Solo saldo_cuenta permite esta comparación.</small>':key==='ownership'?'<small>100%, 50% o 25%. Titularidad parcial requiere otro alcance.</small>':key==='date'?'<small>Formato AAAA-MM-DD.</small>':key==='balance'?'<small>Formato colombiano: 42.850.000,00. Vacío no equivale a cero.</small>':''}</div>`;
+  }).join('')}</div><label class="checkbox-label"><input type="checkbox" name="ack" required><span>Contrasté estos campos con sus páginas originales. Entiendo que confirmar la lectura no verifica autenticidad ni corrección tributaria.</span></label><div class="mvp-actions"><button class="button primary lime">Guardar confirmación de campos</button><a class="mvp-link" href="${href('documentos')}">Volver a soportes</a></div></form></div>${inlinePdfViewer(doc,firstPage,firstKey)}</div>${doc.history.length?`<details class="mvp-audit"><summary>Historial de confirmaciones (${doc.history.length})</summary>${doc.history.map(r=>`<p>${new Date(r.created*1000).toLocaleString('es-CO')} · saldo ${money(r.fields.balance.value)} · p. ${r.fields.balance.page} · ${esc(r.fields.balance.reason||'Lectura confirmada sin cambio')}</p>`).join('')}</details>`:''}</section>`;
 }
 function intDifference(){
   const c=activeComparison();
@@ -1518,8 +1634,9 @@ app.addEventListener('submit',async event=>{
       await advanceAnnual(form);
     }else if(type==='annual-fields'){
       const doc=snap.annual.certificates.find(d=>d.id===form.dataset.doc);
+      const data=Object.fromEntries(values);
       const fields=Object.fromEntries(Object.keys(employmentLabels).map(key=>[key,{
-        value:values.get(key),page:values.get(key+'_page'),reason:values.get('reason')||'',
+        value:data[key]??null,page:data[key+'_page']??null,reason:data.reason||'',
       }]));
       await submitOnce(form,'/api/documents/'+doc.id+'/confirm',{fields,expected_revision:doc.revision_id});
       await advanceAnnual(form,form.dataset.return==='calculo'?'mi-anio/calculo':'mi-anio');
@@ -1552,7 +1669,12 @@ app.addEventListener('submit',async event=>{
       await submitOnce(form,'/api/cases/'+caseId+'/exogena-confirm',{report_id:report.id,row_number:Number(values.get('row')),expected_confirmation:report.confirmation?.id??0,ack:values.get('ack')==='on'});
       form.dataset.dirty='no';authChannel?.postMessage('evidence');await render(path()[3]==='exogena');toast('Fila confirmada por ti. No es una revisión tributaria.');
     }else if(type==='fields'){
-      const fields=Object.fromEntries(Object.keys(labels).map(key=>[key,{value:values.get(key),page:values.get(key+'_page'),reason:values.get(key+'_reason')}]));
+      const data=Object.fromEntries(values);
+      const generalReason=String(data.general_reason??'').trim();
+      const fields=Object.fromEntries(Object.keys(labels).map(key=>{
+        const specific=String(data[key+'_reason']??'').trim();
+        return [key,{value:data[key]??null,page:data[key+'_page']??null,reason:specific||generalReason}];
+      }));
       const doc=snap.documents.find(d=>d.id===form.dataset.doc);
       await submitOnce(form,'/api/documents/'+form.dataset.doc+'/confirm',{fields,expected_revision:doc.revision_id});form.dataset.dirty='no';toast('Lectura confirmada por ti. Sin verificación profesional.');location.hash='/caso/'+caseId+'/revisar';authChannel?.postMessage('evidence');await render();
     }else if(type==='context'){
@@ -1567,7 +1689,11 @@ app.addEventListener('submit',async event=>{
     else formError(form,error);
   }finally{form.dataset.pending='no';if(button.isConnected){button.disabled=false;button.textContent=old;}}
 });
-app.addEventListener('input',event=>{const form=event.target.closest('form');if(form&&form.dataset.form!=='guide-question')form.dataset.dirty='yes';});
+app.addEventListener('input',event=>{
+  const form=event.target.closest('form');
+  if(form&&form.dataset.form!=='guide-question')form.dataset.dirty='yes';
+  if(event.target.matches('input[name$="_page"]'))syncFieldPage(event.target,false);
+});
 app.addEventListener('change',event=>{
   if(event.target.matches('#isa-goal')){
     const chat=syncIsa(),goal=event.target.value;
@@ -1580,8 +1706,7 @@ app.addEventListener('change',event=>{
   }
   const form=event.target.closest('form');if(form&&form.dataset.form!=='guide-question')form.dataset.dirty='yes';
   if(event.target.matches('input[name$="_page"]')){
-    const source=event.target.closest('.field-box')?.querySelector('[data-source]');
-    if(source)source.dataset.page=event.target.value;
+    syncFieldPage(event.target,true);
   }
   if(event.target.id==='context-kind'){
     const kind=event.target.value;
@@ -1611,8 +1736,38 @@ app.addEventListener('click',async event=>{
     location.hash=routeLink.getAttribute('href');
     return;
   }
+  const inlinePage=event.target.closest('[data-inline-page-change]');
+  if(inlinePage){
+    const pane=inlinePage.closest('[data-inline-viewer]');
+    const doc=findDocById(pane?.dataset.inlineViewer);
+    updateInlinePdf(pane,doc,Number(pane?.dataset.inlinePage||1)+Number(inlinePage.dataset.inlinePageChange));
+    return;
+  }
+  const inlineZoom=event.target.closest('[data-inline-zoom]');
+  if(inlineZoom){
+    const pane=inlineZoom.closest('[data-inline-viewer]');
+    const doc=findDocById(pane?.dataset.inlineViewer);
+    updateInlinePdf(pane,doc,Number(pane?.dataset.inlinePage||1),undefined,Number(pane?.dataset.inlineZoom||1)>1?1:2);
+    return;
+  }
+  const inlineGoto=event.target.closest('[data-inline-goto]');
+  if(inlineGoto){
+    const pane=app.querySelector('[data-inline-viewer]');
+    const doc=findDocById(pane?.dataset.inlineViewer);
+    const pageInput=inlineGoto.closest('.field-page,.annual-field-page')?.querySelector('input[name$="_page"]');
+    const targetPage=pageInput&&pageInput.value!==''?Number(pageInput.value):Number(inlineGoto.dataset.page||1);
+    inlineGoto.dataset.page=String(targetPage||1);
+    updateInlinePdf(pane,doc,targetPage,inlineGoto.dataset.inlineGoto);
+    pane?.scrollIntoView?.({block:'nearest'});
+    return;
+  }
   const source=event.target.closest('[data-source]');
-  if(source){openSource(source.dataset.source,Number(source.dataset.page)||1,source.dataset.key,source);return;}
+  if(source){
+    const pageInput=source.closest('.field-page')?.querySelector('input[name$="_page"]');
+    const targetPage=(pageInput&&pageInput.value!==''?Number(pageInput.value):Number(source.dataset.page))||1;
+    openSource(source.dataset.source,targetPage,source.dataset.key,source);
+    return;
+  }
   const jump=event.target.closest('[data-jump]');
   if(jump){
     const target=document.getElementById(jump.dataset.jump);
@@ -1740,11 +1895,10 @@ function openSource(id,page=1,key,button){
   viewer={doc,page,key,zoom:1};returnFocus=button;drawSource();dialog.showModal();dialog.querySelector('[data-close]').focus();
 }
 function drawSource(){
-  const {doc,page,key}=viewer,field=key?doc.extracted.fields[key]:null,confirmed=key?doc.confirmed?.[key]:null,dimensions=doc.extracted.pages[page-1];
+  const {doc,page,key}=viewer,field=key?doc.extracted.fields[key]:null,confirmed=key?doc.confirmed?.[key]:null;
   const fieldLabel=employmentKinds.includes(doc.kind)?employmentLabels[key]:labels[key];
   const corrected=confirmed&&(confirmed.value!==field?.value||confirmed.page!==field?.page);
-  const box=field?.page===page&&!corrected?field.bbox:null;
-  const highlight=box?`<span class="source-highlight" aria-hidden="true" style="left:${100*Math.max(0,box[0]-4)/dimensions.width}%;top:${100*Math.max(0,box[1]-5)/dimensions.height}%;width:${100*(box[2]-box[0]+8)/dimensions.width}%;height:${100*(box[3]-box[1]+10)/dimensions.height}%"></span>`:'';
+  const highlight=sourceHighlight(doc,page,key);
   dialog.innerHTML=`<div class="mvp-viewer-header"><div><h2 id="source-title">${esc(kinds[doc.kind])} · versión ${doc.version}</h2><p class="mvp-status">${esc(doc.name)} · Documento recibido, no verificado profesionalmente</p></div><button class="button secondary" data-close aria-label="Cerrar documento">✕</button></div><div class="mvp-viewer-controls"><button class="button secondary" data-page-change="-1" ${page===1?'disabled':''}>Anterior</button><strong>Página ${page} de ${doc.extracted.pages.length}</strong><button class="button secondary" data-page-change="1" ${page===doc.extracted.pages.length?'disabled':''}>Siguiente</button><a class="mvp-link" href="/api/documents/${doc.id}/file" download>Descargar PDF original</a></div>${key?`<div class="mvp-notice"><strong>${esc(fieldLabel)}</strong>Original extraído: ${esc(field?.raw||'No detectado')}. ${confirmed?'Lectura confirmada por ti: '+esc(['balance','wages','withholding'].includes(key)?money(confirmed.value):confirmed.value)+' · p. '+confirmed.page+'.':'Aún sin confirmación.'}${corrected?' Valor corregido/transcrito por ti: se muestra la página indicada sin inventar una ubicación exacta.':''}</div>`:''}<div class="mvp-page-image"><img src="/api/documents/${doc.id}/page/${page}" alt="Página ${page} del PDF original ${esc(doc.name)}">${highlight}</div><small class="mvp-status" style="overflow-wrap:anywhere">SHA-256: ${doc.sha}. La imagen proviene de este PDF; el marco solo localiza texto extraído, no valida su contenido.</small>`;
   if(!isOwner()&&key){const notice=dialog.querySelector('.mvp-notice');notice.innerHTML=notice.innerHTML.replaceAll('por ti:','por el titular:');}
   const chrome=document.createElement('div');chrome.className='source-chrome';
