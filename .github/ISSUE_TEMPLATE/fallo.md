@@ -6,6 +6,11 @@ labels: bug
 
 ## Qué pasó
 
-Versión o commit, plataforma, pasos, resultado observado y resultado esperado.
+- **Versión o commit:**
+- **Plataforma:** (macOS / Linux / Windows con WSL 2 / Windows nativo)
+- **¿Usaste Qwen local?:** No (guía integrada) / Sí (indica modelo y servidor local)
+- **Pasos:**
+- **Resultado observado:**
+- **Resultado esperado:**
 
 Usa cuentas y documentos sintéticos. Para problemas de acceso o exposición de información, sigue la guía de seguridad del repositorio.

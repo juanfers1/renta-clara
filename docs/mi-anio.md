@@ -44,14 +44,24 @@ Puedes continuar con «No entiendo» o **Explícamelo más fácil**. Isa vuelve 
 
 Para comprobarlo con las muestras, pregunta por los **$2.000.000** del resultado y después por los **$800.000** del segundo empleo. La primera respuesta conserva el desglose de la estimación y la segunda señala el segundo certificado. «No entiendo» debe mantener esa retención y su página. «¿Y esos $999.999?» debe pedir que aclares la cifra. Antes de completar ambos certificados, «¿Qué datos me falta revisar?» debe nombrar el certificado que falta cargar o confirmar y llevarte a ese paso.
 
-La guía integrada está disponible con el arranque normal. Para probar la opción generativa, inicia Qwen local con una API compatible con OpenAI ligada a `127.0.0.1`. Indica el puerto y, si el servidor usa otro nombre, el identificador que muestra su lista de modelos.
+La guía integrada (**Isa · Guía del caso**) está activa por defecto con el arranque normal y **basta para desarrollar, probar la app y ejecutar todas las pruebas**: no hace falta GPU ni modelo local para contribuir.
+
+#### Opción con Qwen local (opcional, no necesaria para contribuir)
+
+Para probar el modo generativo (**Isa · IA local**), inicia un servidor local con API compatible con OpenAI en `127.0.0.1`. Hasta ahora esta opción solo se ha comprobado en macOS (Apple Silicon) con `oMLX`; `backend/isa.py` espera respuesta JSON estricta en `12` segundos (`timeout=12`) y envía `"chat_template_kwargs": {"enable_thinking": False}` específico de Qwen (otros modelos pequeños o servidores fuera de Mac siguen pendientes de prueba en el [issue #9](https://github.com/juanfers1/renta-clara/issues/9)).
 
 ```sh
+# Apple Silicon únicamente (macOS · comando verificado):
+omlx serve --model-dir /ruta/a/modelos --host 127.0.0.1 --port 8915 --headless --no-cache
 .venv/bin/python backend/server.py --port 4190 --data-dir "$rc_demo_dir" \
   --guide-port 8915 --guide-model Qwen3.8-27B-oQ4
+
+# Linux o WSL 2 sin Mac (llama.cpp · comando por validar en #9):
+llama-server --model /ruta/a/modelo.gguf --alias renta-clara-qwen --host 127.0.0.1 --port 8915
+.venv/bin/python backend/server.py --port 4190 --data-dir "$rc_demo_dir" --guide-port 8915
 ```
 
-Para oMLX, el comando de prueba es `omlx serve --model-dir /ruta/a/modelos --host 127.0.0.1 --port 8915 --headless --no-cache`. Con llama-server se puede mantener el alias `renta-clara-qwen` y omitir `--guide-model`. Si tu servidor local exige autenticación, pasa la clave al proceso mediante `RENTA_CLARA_GUIDE_API_KEY`.
+Con `llama-server`, el alias `renta-clara-qwen` permite omitir `--guide-model`; en otros servidores indica en `--guide-model` el identificador que publique `/v1/models`. Si tu servidor local exige autenticación, pasa la clave al proceso mediante `RENTA_CLARA_GUIDE_API_KEY`.
 
 **Isa · IA local** indica que Qwen interpretó la consulta y redactó la introducción. La app produce la explicación con los importes, estados, tarjetas de hechos y fuentes del expediente. Para dudas generales del proceso (RUT, firma electrónica, residencia fiscal, soportes de patrimonio, perfiles fuera del cálculo automático o presentación ante la DIAN), Isa consulta la biblioteca curada por año gravable en [fuentes de Isa](fuentes-isa.md) y cita la sección oficial de la DIAN y su fecha de revisión. El modelo recibe la pregunta con correos, números y enlaces enmascarados, además de banderas sanitizadas del estado del caso. El uso generativo se limita al modo de desarrollo. Si tarda demasiado o la respuesta queda fuera del formato admitido, **Isa · Guía del caso** muestra la explicación integrada.
 

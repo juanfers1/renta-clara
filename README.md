@@ -6,7 +6,7 @@ El cálculo cubre una primera declaración de una persona residente fiscal en Co
 
 ## Arrancar la app
 
-Necesitas Git, Python 3.12 y Node.js 24 para las pruebas de interfaz. Los comandos están escritos para macOS o Linux. En Windows se puede usar WSL.
+Necesitas Git, Python 3.12 y Node.js 24 para las pruebas de interfaz. Los comandos están escritos para macOS o Linux; en Windows requieren **WSL 2** (Ubuntu/Linux).
 
 ```sh
 git clone https://github.com/juanfers1/renta-clara.git
@@ -16,7 +16,14 @@ python3.12 -m venv .venv
 .venv/bin/python backend/server.py --port 4176
 ```
 
-Abre [Renta Clara](http://127.0.0.1:4176/), crea una cuenta de prueba con un correo como `demo@example.test` y sigue la [guía de Mi año](docs/mi-anio.md). Usa la identificación ficticia **1000000001** y el año **2025**. Si quieres un entorno descartable, agrega `--data-dir "$(mktemp -d)"` al comando del servidor. El arranque normal guarda los expedientes en `var/renta-clara/`. La app y las pruebas funcionan con la guía integrada y sin GPU.
+Abre [Renta Clara](http://127.0.0.1:4176/), crea una cuenta de prueba con un correo como `demo@example.test` y sigue la [guía de Mi año](docs/mi-anio.md). Usa la identificación ficticia **1000000001** y el año **2025**. Si quieres un entorno descartable, agrega `--data-dir "$(mktemp -d)"` al comando del servidor. El arranque normal guarda los expedientes en `var/renta-clara/`.
+
+### Qué necesitas según tu equipo
+
+- **macOS y Linux:** funcionan de forma nativa. GitHub Actions ejecuta en Linux todas las pruebas unitarias y de API (salvo las dos del modo protegido).
+- **Windows (WSL 2 obligatorio hoy):** la app **no funciona todavía en Windows nativo**. Los lectores de PDF y Excel (`backend/extraction.py`, `backend/exogena_reader.py` y `backend/worker_entry.py`) importan el módulo `resource` de Unix —por lo que todas las cargas fallan en Windows nativo—, dos pruebas de `backend/test_mvp.py` validan permisos POSIX y los comandos usan `.venv/bin/python` y `mktemp`. Trabaja dentro del sistema de archivos Linux de WSL 2 (ver [#8](https://github.com/juanfers1/renta-clara/issues/8)).
+- **Qwen local es opcional:** la app, el recorrido en navegador y las suites funcionan sin GPU ni modelo local usando la guía integrada (**Isa · Guía del caso**). El modo generativo (`Isa · IA local`) es opcional y hasta ahora solo se ha probado con `oMLX` en Apple Silicon (ver [guía de Mi año](docs/mi-anio.md#probar-a-isa) y [#9](https://github.com/juanfers1/renta-clara/issues/9)).
+- **Modo protegido solo en macOS (mantenedores):** la ejecución aislada con Colima y `.sparseimage` (`hdiutil`) es exclusiva de macOS y está pensada para mantenedores ([operación en modo protegido](docs/operacion-modo-protegido.md#retest)). Si contribuyes desde Linux o WSL 2, puedes omitir esos dos tests de `test_protected_mode` (se saltan automáticamente cuando no se define `RC_TEST_WORKER_SOCKET`).
 
 El [demo ilustrado](http://127.0.0.1:4176/demo/#/inicio) funciona en el mismo servidor y guarda su progreso de demostración en el navegador. Para probar el cotejo sobre PDF y Excel, sigue la [guía del cotejo bancario](docs/exogena-experimento.md).
 
