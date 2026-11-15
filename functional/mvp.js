@@ -267,21 +267,35 @@ function isaGuidanceMarkup(guidance){
   </section>`;
 }
 
+function isaReportMarkup(row){
+  const file='/api/exogena/'+encodeURIComponent(row.id)+'/file';
+  if(!row.detail){
+    return `<a class="mvp-link" href="${file}" download>${esc(row.name)} · ${esc(row.cell)}${row.amount!=null?' · '+money(row.amount):''}</a>`;
+  }
+  return `<div class="isa-case-fact isa-state-recibido isa-reported-source">
+    <div class="isa-case-fact-top"><strong>${esc(row.detail)}</strong><span class="isa-badge">Reportado · por confirmar</span></div>
+    <strong class="isa-amount">${money(row.amount)}</strong>
+    <p>Reportante: ${esc(row.name)}</p>
+    <a class="mvp-link" href="${file}" download>Descargar Excel · ${esc(row.cell)}</a>
+  </div>`;
+}
+
 function isaReply(question,result){
   const citedUrls=new Set((result.guidance?.sources||[]).map(src=>src.url));
   const extraReference=result.reference&&!citedUrls.has(result.reference)&&result.reference.startsWith('https://');
+  const reports=result.reports||[];
   return `<p class="isa-question">${esc(question)}</p>
     <div class="isa-answer">
       <small class="isa-mode">${result.local_ai?'Isa · IA local':'Isa · Guía del caso'}</small>
       ${result.orientation?`<p>${esc(result.orientation)}</p>`:''}
-      <p>${esc(result.text)}</p>${result.amount!=null?`<strong class="isa-amount">${money(result.amount)}</strong>`:''}
+      <p>${esc(result.text)}</p>${result.amount!=null&&!reports.some(row=>row.detail)?`<strong class="isa-amount">${money(result.amount)}</strong>`:''}
       ${result.breakdown?`<dl class="isa-facts">${result.breakdown.map(({label,amount})=>
         `<div><dt>${esc(label)}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>`:''}
       ${isaFactsMarkup(result.facts)}
       <div class="annual-sources isa-sources">${(result.sources||[]).map((source,i)=>
         `<button type="button" class="mvp-link quiet-button" data-source="${source.id}" data-key="${source.key}" data-page="${source.page}">${esc(source.label||'Empleo '+(i+1))} · página ${source.page}${source.amount!=null?' · '+money(source.amount):''}</button>`).join('')}
         ${result.spreadsheet?`<a class="mvp-link" href="/api/exogena/${result.spreadsheet.id}/file" download>${esc(result.spreadsheet.cell)} · Excel</a>`:''}
-        ${(result.reports||[]).map(row=>`<a class="mvp-link" href="/api/exogena/${row.id}/file" download>${esc(row.name)} · ${esc(row.cell)}${row.amount!=null?' · '+money(row.amount):''}</a>`).join('')}
+        ${reports.map(isaReportMarkup).join('')}
       </div>
       ${isaGuidanceMarkup(result.guidance)}
       ${result.handoff?`<div class="isa-handoff"><p><strong>Para conversar con tu contador</strong></p>

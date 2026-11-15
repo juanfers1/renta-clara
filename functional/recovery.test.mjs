@@ -361,6 +361,22 @@ test('Isa renders fact cards, cited DIAN sources, and escaped followup suggestio
   assert.match(conceptChips,/Explícamelo más fácil/);
 });
 
+test('Isa labels a matched Excel row as reported and safely links its exact cell',()=>{
+  const h=harness();
+  const payload=JSON.stringify({
+    topic:'exogena',text:'Encontré la cifra.',amount:'1000000000',
+    reports:[{id:'reporte-sintetico',name:'Comercio <img onerror=alert(1)>',
+      detail:'Facturación <script>',cell:'Reporte!F23',amount:'1000000000'}],
+  });
+  const html=h.run(`isaReply('¿De dónde salen los $10.000.000?', ${payload})`);
+  assert.match(html,/Reportado · por confirmar/);
+  assert.match(html,/Facturación &lt;script&gt;/);
+  assert.match(html,/Reportante: Comercio &lt;img/);
+  assert.match(html,/href="\/api\/exogena\/reporte-sintetico\/file" download>Descargar Excel · Reporte!F23/);
+  assert.doesNotMatch(html,/<script>|<img onerror=/);
+  assert.equal(html.match(/class="isa-amount"/g).length,1);
+});
+
 test('refreshEvidence preserves selected Isa goal while clearing turns on dirty forms',async()=>{
   const h=harness(async()=>response(200,{revision:'new',annual:{profile:'one',certificates:[],intake:{state:'pendiente'},tax:{step:'contexto'}}}));
   h.form.dataset.dirty='yes';

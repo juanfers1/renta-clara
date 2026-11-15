@@ -207,6 +207,25 @@ def employment_sources(guided, key):
             for doc in guided["certificates"] if doc["confirmed"] and key in doc["confirmed"]]
 
 
+def exogena_amount_sources(snap, amount):
+    """Yield exact value-cell matches from the compatible, current workbook."""
+    intake = snap["annual"]["intake"]
+    reports = snap.get("exogena_reports") or []
+    if intake["state"] != "disponible" or not reports or reports[0]["id"] != intake.get("report_id"):
+        return
+    report = reports[0]
+    for row in report["extracted"]["registros"]:
+        if _minor_units(row["valor"]) == amount:
+            source = row["fuente"]
+            yield {
+                "id": report["id"],
+                "name": row["reportante"] or "Reportante sin nombre en el Excel",
+                "detail": row["detalle"],
+                "cell": f"{source['hoja']}!{source['valor']}",
+                "amount": amount,
+            }
+
+
 def answer(snap, topic):
     guided = snap["annual"]
     messages = {

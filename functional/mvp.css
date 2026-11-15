@@ -183,6 +183,7 @@
 .isa-guidance-sources {list-style:none;margin:0;padding:0;display:grid;gap:2px}
 .isa-guidance-sources .mvp-link {min-height:44px;font-size:13px}
 .isa-links,.isa-sources {display:grid;justify-items:start}
+.isa-reported-source {width:100%;margin-bottom:6px;overflow-wrap:anywhere}
 .isa-links .mvp-link,.isa-sources .mvp-link,.isa-explain,.isa-handoff button {min-height:44px;text-align:left;font-size:14px}
 .isa-handoff {border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
 .isa-explain {white-space:normal}
