@@ -6,7 +6,7 @@ from pathlib import Path
 from pypdf import PdfWriter
 from reportlab.pdfgen import canvas
 
-from extraction import extract
+from extraction import cents, extract, extract_f210_preliminar
 
 
 class ExtractionSafetyTests(unittest.TestCase):
@@ -122,6 +122,80 @@ class ExtractionSafetyTests(unittest.TestCase):
             writer.write(out)
         with self.assertRaisesRegex(ValueError, 'acciones'):
             extract(path, self.root)
+
+    def test_viewer_fit_open_action_array_passes_while_dict_open_action_fails(self):
+        from pypdf.generic import ArrayObject, DictionaryObject, NameObject
+        safe_path = self.root / 'viewer-fit.pdf'
+        writer = PdfWriter()
+        page = writer.add_blank_page(width=612, height=792)
+        writer._root_object[NameObject('/OpenAction')] = ArrayObject([page.indirect_reference, NameObject('/Fit')])
+        with safe_path.open('wb') as out:
+            writer.write(out)
+        self.assertEqual(extract(safe_path, self.root)['state'], 'requiere_transcripcion')
+
+        unsafe_path = self.root / 'named-open-action.pdf'
+        writer = PdfWriter()
+        writer.add_blank_page(width=612, height=792)
+        writer._root_object[NameObject('/OpenAction')] = DictionaryObject({NameObject('/S'): NameObject('/Named'), NameObject('/N'): NameObject('/Print')})
+        with unsafe_path.open('wb') as out:
+            writer.write(out)
+        with self.assertRaisesRegex(ValueError, 'acciones'):
+            extract(unsafe_path, self.root)
+
+    def test_f210_preliminar_reads_synthetic_muisca_layout_and_rejects_unfamiliar(self):
+        muisca = self.root / 'f210-muisca.pdf'
+        doc = canvas.Canvas(str(muisca), pagesize=(612, 792))
+        doc.setFont('Helvetica', 8)
+        def put_right(x1, y_top, text):
+            doc.drawRightString(x1, 792 - y_top - 6.0, text)
+        doc.drawString(392.0, 792 - 32.7 - 6.0, 'PRIVADA')
+        doc.drawString(33.8, 792 - 78.8 - 6.0, 'Espacio reservado para la DIAN')
+        for x, ch in ((67.9, '2'), (78.6, '0'), (89.4, '2'), (100.1, '5')):
+            doc.drawString(x, 792 - 63.1 - 6.0, ch)
+        doc.drawString(480.7, 792 - 73.6 - 6.0, '20259990001112')
+        for i, ch in enumerate('1000000001'):
+            doc.drawString(86.7 + i * 10.9, 792 - 170.1 - 6.0, ch)
+        put_right(252.0, 192.2, '90,000,000')
+        put_right(411.0, 192.2, '5,000,000')
+        put_right(590.0, 192.2, '85,000,000')
+        put_right(230.0, 216.2, '70,000,000')
+        put_right(590.0, 216.2, '0')
+        put_right(230.0, 240.2, '5,600,000')
+        put_right(590.0, 252.2, '0')
+        put_right(590.0, 576.2, '0')
+        put_right(590.0, 600.2, '0')
+        put_right(590.0, 612.2, '1,200,000')
+        put_right(451.0, 648.2, '0')
+        put_right(590.0, 648.2, '1,200,000')
+        doc.save()
+
+        parsed = extract_f210_preliminar(muisca)
+        self.assertEqual(parsed['state'], 'datos_extraidos')
+        self.assertEqual(parsed['anio'], '2025')
+        self.assertEqual(parsed['formulario'], '20259990001112')
+        self.assertEqual(parsed['identificacion'], '1000000001')
+        self.assertEqual(parsed['values']['assets'], '9000000000')
+        self.assertEqual(parsed['values']['debts'], '500000000')
+        self.assertEqual(parsed['values']['gross'], '7000000000')
+        self.assertEqual(parsed['values']['contributions'], '560000000')
+        self.assertEqual(parsed['values']['withholding'], '120000000')
+        self.assertEqual(parsed['values']['balance_kind'], 'a_favor')
+        self.assertEqual(parsed['values']['balance'], '120000000')
+
+        custom = self.root / 'f210-custom.pdf'
+        doc2 = canvas.Canvas(str(custom), pagesize=(500, 700))
+        doc2.drawString(40, 650, 'PRIVADA')
+        doc2.save()
+        fallback = extract_f210_preliminar(custom)
+        self.assertEqual(fallback['state'], 'requiere_manual')
+        self.assertEqual(fallback['values'], {})
+
+    def test_anglo_bank_decimals_with_thousands_parse_while_ambiguous_fail(self):
+        self.assertEqual(cents('250,420.55'), '25042055')
+        self.assertEqual(cents('4,120,310.99'), '412031099')
+        for invalid in ('42,850,000', '1.23', '-1.000,00'):
+            with self.assertRaises(ValueError):
+                cents(invalid)
 
 
 if __name__ == '__main__':

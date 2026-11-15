@@ -498,8 +498,14 @@ def fact_cards(ctx, topic, guidance_id=None):
 
 def case_status_note(ctx):
     """Describe briefly where the user's case stands right now."""
-    if ctx["step"] == "revisar" and ctx["reason"]:
-        return f"En tu caso actual el cálculo está detenido para revisión: {ctx['reason']}"
+    if ctx["step"] == "revisar":
+        confirmed_boundaries = [b for b in ctx["boundaries"] if b != "revisar"]
+        if ctx["unknown"] and not confirmed_boundaries:
+            return "En tu caso marcaste «No sé» en datos de situación; revisa en tu guía dónde consultarlos y vuelve a completarlas para continuar."
+        if ctx["unknown"] and ctx["reason"]:
+            return f"En tu caso el cálculo está detenido ({ctx['reason']}) y además marcaste «No sé» en datos que puedes aclarar."
+        if ctx["reason"]:
+            return f"En tu caso actual el cálculo está detenido para revisión: {ctx['reason']}"
     if ctx["unknown"]:
         return "En tu caso marcaste «No sé» en datos clave de situación; conviene aclararlos antes de concluir."
     if not ctx["has_totals"]:

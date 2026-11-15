@@ -216,8 +216,17 @@
 .annual-reported {display:grid;gap:8px;padding:0;list-style:none;margin:12px 0 20px}
 .annual-reported li {display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;padding:10px 12px;background:#f2f6ec;border-radius:8px}
 .annual-reported li span {font-size:13px;color:var(--muted)}
-.annual-obligation {border-left:3px solid var(--action);padding-left:14px;margin:10px 0 18px}
-.annual-obligation ul {padding-left:18px;margin:0;font-size:14px}
+.annual-obligation {padding:16px 18px;border:1px solid var(--line);border-radius:14px;background:#f4f8f0;margin:14px 0 22px}
+.annual-obligation-head {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin-bottom:8px}
+.annual-obligation h3 {font-size:17px;margin:0}
+.annual-obligation>p {margin:0;font-size:14.5px;line-height:1.55;color:#2c4d4a}
+.annual-badge {display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+.annual-badge-ok {background:#d2ebd7;color:var(--action)}
+.annual-badge-warn {background:#faebc8;color:#6e490d}
+.annual-badge-muted {background:#e8eedf;color:var(--muted)}
+.annual-obligation-list {list-style:none;margin:12px 0 0;padding:12px 0 0;border-top:1px solid #d9e4d1;display:grid;gap:8px}
+.annual-obligation-list li {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 14px;font-size:14px}
+.annual-obligation-list li small {font-weight:450;color:var(--muted)}
 .annual-money {display:inline-block;max-width:100%;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .annual-estimate {padding:18px;background:var(--forest);color:#fff;border-radius:14px;margin:16px 0}
 .annual-estimate h3 {font-size:16px}
@@ -225,16 +234,69 @@
 .annual-estimate p {color:#e3ede5;margin-bottom:0;font-size:14px}
 .annual-tax-values {padding:14px}
 .annual-next {margin-top:26px;padding-top:22px;border-top:1px solid var(--line)}
-.annual-next h3 {font-size:21px;letter-spacing:-.3px}
-.annual-next>p {margin:6px 0 16px;color:var(--muted);font-size:15px}
+.annual-next h3 {font-size:19px;letter-spacing:-.2px}
+.annual-next>p {margin:6px 0 16px;color:var(--muted);font-size:14.5px}
 .annual-next ul {display:grid;gap:10px;margin:0;padding:0;list-style:none}
-.annual-next li {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 20px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:#f8faf4}
+.annual-next li {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 20px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:#fafcf7}
 .annual-next li>div {flex:1 1 260px;min-width:0}
-.annual-next li strong {display:block;font-size:16px}
-.annual-next li>div>span {display:block;margin-top:2px;color:var(--muted);font-size:14px;line-height:1.5}
+.annual-next li strong {display:block;font-size:15.5px}
+.annual-next li>div>span {display:block;margin-top:2px;color:var(--muted);font-size:13.5px;line-height:1.5}
 .annual-next .button {flex:none}
+.annual-how {margin:8px 0 0;padding-left:20px;line-height:1.7}
+.annual-guidance {margin:22px 0 12px}
+.annual-guidance-head {margin-bottom:12px}
+.annual-guidance-head h3 {font-size:19px;letter-spacing:-.2px;margin:0}
+.annual-plan-intro {margin:4px 0 0;font-size:14px;color:var(--muted)}
+.annual-guidance-list {display:grid;margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:14px;background:#fafcf7;overflow:hidden}
+.annual-guidance-item {display:grid;grid-template-columns:28px minmax(0,1fr);gap:14px;padding:16px 18px;align-items:start}
+.annual-guidance-item+.annual-guidance-item {border-top:1px solid var(--line)}
+.annual-guidance-item.annual-guidance-por_confirmar {background:#fffdf6}
+.annual-guidance-item.annual-guidance-nota {background:#f4f7f1}
+.annual-step-num {display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#e3eee0;color:var(--forest);font-size:13px;font-weight:800;margin-top:1px}
+.annual-guidance-por_confirmar .annual-step-num {background:#faebc8;color:#6e490d}
+.annual-guidance-aclarar .annual-step-num {background:var(--lime);color:var(--forest)}
+.annual-guidance-nota .annual-step-num {background:#e6ebe2;color:var(--muted)}
+.annual-step-body {min-width:0}
+.annual-step-head {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.annual-step-head strong {font-size:15px;font-weight:740;color:var(--forest)}
+.annual-tag {display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:650;background:#e9efe4;color:var(--action);white-space:nowrap}
+.annual-guidance-por_confirmar .annual-tag {background:#faebc8;color:#6e490d}
+.annual-guidance-aclarar .annual-tag {background:#dff0d7;color:var(--forest)}
+.annual-guidance-nota .annual-tag {background:#e6ebe2;color:var(--muted)}
+.annual-step-action {margin:6px 0 0;font-size:14.5px;line-height:1.55;color:var(--forest)}
+.annual-step-where {margin:5px 0 0;font-size:13px;line-height:1.5;color:var(--muted)}
+.annual-draft {margin:18px 0 22px;padding:18px;border:1px solid var(--line);border-radius:14px;background:#fff}
+.annual-draft-head {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin-bottom:10px}
+.annual-draft-head h3 {font-size:18px;margin:0;color:var(--forest)}
+.annual-draft-summary {margin:0 0 8px;padding:12px 14px;border-radius:10px;background:#edf3e4;font-size:14.5px;line-height:1.5;color:var(--forest)}
+.annual-draft-copy {margin:0 0 14px;font-size:13.5px;line-height:1.5;color:var(--muted)}
+.annual-draft-lines {list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px;background:#fafcf7;overflow:hidden}
+.annual-draft-lines li {padding:12px 14px}
+.annual-draft-lines li+li {border-top:1px solid var(--line)}
+.annual-draft-row {display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.annual-draft-meta {display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1 1 auto}
+.annual-draft-meta strong {display:block;font-size:14px;font-weight:720;color:var(--forest)}
+.annual-casilla {display:inline-flex;align-items:center;justify-content:center;min-width:40px;padding:3px 7px;border-radius:7px;background:#e3eee0;color:var(--forest);font-size:12px;font-weight:800;flex:none;margin-top:1px}
+.annual-draft-source {display:inline-block;margin-top:2px;font-size:12px;font-weight:650;color:var(--action)}
+.annual-draft-val {font-size:15px;font-weight:800;color:var(--forest);white-space:nowrap}
+.annual-draft-note {margin:6px 0 0 50px;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.annual-draft-adjustments {margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.annual-draft-adjustments h4 {margin:0 0 10px;font-size:15px;color:var(--forest)}
+.annual-draft-adjustments ul {list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.annual-draft-adjustments li {padding:11px 13px;border-radius:10px;background:#f4f8f0;border:1px solid #d9e4d1}
+.annual-draft-adj-head {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.annual-draft-adj-head strong {font-size:13.5px;color:var(--forest)}
+.annual-draft-adjustments li p {margin:5px 0 0;font-size:13px;line-height:1.5;color:#2c4d4a}
 .mvp-form legend small {display:block;margin-top:3px}
 .annual-choice-options.sign-kind {grid-template-columns:repeat(2,minmax(0,1fr))}
+.sign-upload-box {margin:14px 0 18px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:#f4f8f0}
+.sign-upload-box label {display:block;font-size:15px}
+.sign-upload-box .mvp-status {margin:4px 0 10px}
+.sign-upload-controls {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.sign-upload-controls input[type=file] {flex:1 1 220px;min-width:0}
+.sign-more {margin:8px 0 4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#f8faf5}
+.sign-more summary {cursor:pointer;font-weight:700;color:var(--forest)}
+.sign-more-fields {display:grid;gap:12px;margin-top:12px}
 .sign-summary {margin:4px 0 16px;padding:12px 14px;border-radius:10px;background:#edf3e4;font-size:16px}
 .sign-lines {display:grid;gap:12px;margin:0;padding:0;list-style:none}
 .sign-line {padding:16px;border:1px solid var(--line);border-left:4px solid var(--line);border-radius:12px;background:#fff;min-width:0}
@@ -355,6 +417,7 @@
  #source-dialog{width:calc(100% - 20px);padding:18px;max-height:90vh}.mvp-viewer-header h2{font-size:19px}.mvp-viewer-header .button{padding:8px 12px;min-width:48px}
  .functional-app .page {padding:28px 20px 110px}.mvp-source-line{align-items:flex-start;flex-wrap:wrap}.mvp-actions .button{flex-grow:1}.field-box{padding:16px}
  .support-grid {grid-template-columns:minmax(0,1fr)}
+ .annual-draft-note {margin-left:0}
 }
 @media(max-width:350px){.functional-app .page{padding-left:16px;padding-right:16px}.mvp-stage-strip{grid-template-columns:1fr}.mvp-page-heading h1{font-size:27px}.mvp-amount strong{font-size:26px}.mvp-heading-art{display:none}.session-email{display:none}}
 @media(max-width:980px) {

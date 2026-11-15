@@ -32,6 +32,19 @@ PAYROLL_DETAILS = {"pagos por salarios", "salarios", "pagos laborales por concep
 ADDITIONAL_DETAILS = {"rendimientos financieros", "rendimientos financieros pagados",
                       "intereses pagados", "auxilio de cesantias", "cesantias",
                       "intereses sobre cesantias", "honorarios", "arrendamientos"}
+TOPE_DETAILS = {
+    "tope 1 - ingresos": "gross",
+    "tope 2 - patrimonio": "assets",
+    "tope 3 - consumo tc": "card",
+    "tope 4 - movimiento": "deposits",
+    "tope 5 - compras": "spend",
+}
+SIGNAL_DETAILS = {
+    "total patrimonio bruto declarado en el ano anterior": "prior_assets",
+    "total saldo a favor": "prior_refund",
+    "cuentas por pagar de clientes": "debts",
+    "monto total de facturacion electronica susceptible de beneficio": "electronic_benefit",
+}
 
 
 def supported(case):
@@ -46,13 +59,27 @@ def detail_concept(text):
     return re.sub(r"\s*\(concepto:\s*[0-9]+\)\s*$", "", plain(text))
 
 
+def _minor_units(raw):
+    amount = Decimal(raw)
+    if amount == 0 or Decimal("0.01") <= amount <= Decimal("9999999999999999999.99"):
+        scaled = amount * 100
+        if scaled == scaled.to_integral_value():
+            return str(int(scaled))
+    return None
+
+
+def _is_thousand_rounding(reported_cents, cert_cents):
+    diff = abs(int(reported_cents) - int(cert_cents))
+    return 0 < diff < 100_000 and (int(cert_cents) % 100_000 == 0 or int(reported_cents) % 100_000 == 0)
+
+
 def exogena_preview(case, report):
     if not report:
-        return {"state": "pendiente", "payroll": [], "additional": []}
+        return {"state": "pendiente", "payroll": [], "additional": [], "topes": {}, "signals": {}}
     extracted = report["extracted"]
     if not extracted.get("titular_coincide") or extracted["anio"] != case["year"]:
-        return {"state": "incompatible", "payroll": [], "additional": []}
-    groups, additional, bank_rows = {}, [], 0
+        return {"state": "incompatible", "payroll": [], "additional": [], "topes": {}, "signals": {}}
+    groups, additional, topes, signals, bank_rows = {}, [], {}, {}, 0
     for row in extracted["registros"]:
         concept = detail_concept(row["detalle"])
         if concept in PAYROLL_DETAILS:
@@ -61,24 +88,55 @@ def exogena_preview(case, report):
             group = groups.setdefault(nit or row["fuente"]["fila"], {
                 "nit": nit, "name": row["reportante"] or "Reportante sin nombre", "rows": [],
             })
-            amount = Decimal(row["valor"])
-            minor = None
-            if amount == 0 or Decimal("0.01") <= amount <= Decimal("9999999999999999999.99"):
-                scaled = amount * 100
-                if scaled == scaled.to_integral_value():
-                    minor = str(int(scaled))
-            group["rows"].append({"value": row["valor"], "cents": minor, "cell": row["fuente"]["valor"]})
+            group["rows"].append({"value": row["valor"], "cents": _minor_units(row["valor"]), "cell": row["fuente"]["valor"]})
         elif concept in ADDITIONAL_DETAILS and Decimal(row["valor"]) > 0:
             additional.append({"detail": row["detalle"], "cell": row["fuente"]["valor"]})
+        elif concept in TOPE_DETAILS:
+            minor = _minor_units(row["valor"])
+            if minor is not None:
+                topes[TOPE_DETAILS[concept]] = minor
+        elif concept in SIGNAL_DETAILS:
+            minor = _minor_units(row["valor"])
+            if minor is not None and int(minor) > 0:
+                key = SIGNAL_DETAILS[concept]
+                signals[key] = str(int(signals.get(key, 0)) + int(minor))
         elif concept == "saldo cuentas bancarias (titular principal)":
             bank_rows += 1
     return {"state": "disponible", "report_id": report["id"], "payroll": list(groups.values()),
-            "additional": additional, "bank_rows": bank_rows}
+            "additional": additional, "topes": topes, "signals": signals, "bank_rows": bank_rows}
 
 
-def tax_blockers(preview, certificates, facts, bank):
+def _payroll_comparison(preview, certificates):
+    blockers = []
+    rounding_note = None
+    wages = {doc["confirmed"][ISSUER_FIELD]["value"]: doc["confirmed"]["wages"]["value"] for doc in certificates}
+    for employer in preview["payroll"]:
+        nit = employer["nit"]
+        if nit not in wages:
+            blockers.append("Hay un pago laboral en el Excel que falta cotejar con un certificado del mismo empleador.")
+            continue
+        rows = employer["rows"]
+        if len(rows) != 1 or rows[0]["cents"] is None:
+            blockers.append("Los pagos por salarios del Excel y los certificados necesitan una aclaración antes de calcular.")
+            continue
+        reported_cents, cert_cents = rows[0]["cents"], wages[nit]
+        if reported_cents == cert_cents:
+            continue
+        if _is_thousand_rounding(reported_cents, cert_cents):
+            if rounding_note is None:
+                rounding_note = {
+                    "reported": reported_cents,
+                    "certified": cert_cents,
+                    "gap": str(abs(int(reported_cents) - int(cert_cents))),
+                }
+            continue
+        blockers.append("Los pagos por salarios del Excel y los certificados necesitan una aclaración antes de calcular.")
+    return blockers, rounding_note
+
+
+def _collect_tax_blockers(preview, certificates, facts, bank):
     if preview["state"] == "incompatible":
-        return ["El Excel guardado corresponde a otro titular o año. Reemplázalo por el reporte de este caso."]
+        return ["El Excel guardado corresponde a otro titular o año. Reemplázalo por el reporte de este caso."], None
     blockers = []
     for doc in certificates:
         if doc["extracted"].get("otros_conceptos"):
@@ -90,14 +148,13 @@ def tax_blockers(preview, certificates, facts, bank):
         blockers.append("El total de bienes y saldos que ingresaste es menor que el saldo del certificado bancario. Revisa tus bienes y deudas.")
     if preview["additional"]:
         blockers.append("El Excel muestra otros conceptos que pueden cambiar el cálculo. Revisa el reporte antes de continuar.")
-    wages = {doc["confirmed"][ISSUER_FIELD]["value"]: doc["confirmed"]["wages"]["value"] for doc in certificates}
-    for employer in preview["payroll"]:
-        nit = employer["nit"]
-        if nit not in wages:
-            blockers.append("Hay un pago laboral en el Excel que falta cotejar con un certificado del mismo empleador.")
-        elif len(employer["rows"]) != 1 or employer["rows"][0]["cents"] != wages[nit]:
-            blockers.append("Los pagos por salarios del Excel y los certificados necesitan una aclaración antes de calcular.")
-    return blockers
+    payroll_blockers, rounding_note = _payroll_comparison(preview, certificates)
+    blockers.extend(payroll_blockers)
+    return blockers, rounding_note
+
+
+def tax_blockers(preview, certificates, facts, bank):
+    return _collect_tax_blockers(preview, certificates, facts, bank)[0]
 
 
 def project(profile, current, case, report, facts, tax_revision, bank):
@@ -116,8 +173,10 @@ def project(profile, current, case, report, facts, tax_revision, bank):
             totals = {key: str(sum(int(entry[key]["value"]) for entry in fields))
                       for key in ("wages", "withholding")}
     preview = exogena_preview(case, report)
-    blockers = tax_blockers(preview, used, facts, bank) if totals else []
-    assessment = renta_2025.project(facts, used, totals, blockers)
+    blockers, rounding_note = _collect_tax_blockers(preview, used, facts, bank) if totals else ([], None)
+    if rounding_note:
+        preview = {**preview, "rounding_note": rounding_note}
+    assessment = renta_2025.project(facts, used, totals, blockers, intake=preview)
     return {"profile": profile, "certificates": certificates, "totals": totals, "issue": issue,
             "intake": preview, "tax_revision": tax_revision, "tax": assessment}
 
@@ -203,6 +262,11 @@ def answer(snap, topic):
                 response["amount"] = triggering["value"]
         elif screen["status"] == "sin_criterio_identificado":
             response["text"] += " Con los datos confirmados de este perfil, ninguno de los criterios revisados se cumple."
+        elif screen.get("exogena_met"):
+            reported = next(item for item in screen["criteria"] if item.get("reported_met") is True)
+            response["text"] += (f" Tu Exógena reporta un criterio por encima del tope ({reported['label'].lower()}), "
+                                 "por lo que probablemente sí te corresponda declarar (verifícalo con tus extractos).")
+            response["amount"] = reported["reported"]
         else:
             response["text"] += " Todavía faltan datos para orientarte en este caso."
         response["reference"] = renta_2025.THRESHOLDS
@@ -216,13 +280,19 @@ def answer(snap, topic):
         elif not guided["totals"]:
             response["text"] = guided["issue"] or "Carga y confirma los certificados laborales que te faltan. Encontrarás el siguiente en Mi año."
         else:
+            guidance = guided["tax"].get("guidance") or []
+            pending_note = (
+                "Marcaste «No sé» en datos de situación. En Mi año encontrarás dónde consultar cada uno para volver y completar el flujo."
+                if step == "revisar" and guidance and all(item.get("kind") == "por_confirmar" for item in guidance)
+                else guided["tax"]["reason"] or "Revisa la evidencia que aún está pendiente."
+            )
             response["text"] = {
                 "contexto": "Los certificados están listos. Responde las preguntas sobre tu situación para saber qué cálculo aplica.",
                 "bienes": "Confirma tus bienes y deudas al 31 de diciembre. Ese dato es distinto del total que moviste por el banco durante el año.",
                 "movimientos": "Faltan algunos totales de compras, tarjeta o consignaciones para revisar la obligación de declarar.",
                 "resultado": "La estimación está disponible. Puedes revisar su origen y descargar el resumen del caso.",
                 "sin_criterio": "Terminaste la revisión de los criterios cubiertos. Puedes guardar el resumen con tus datos.",
-            }.get(step, guided["tax"]["reason"] or "Revisa la evidencia que aún está pendiente.")
+            }.get(step, pending_note)
             response["action"] = "assessment"
     if topic == "resultado" and not guided["totals"]:
         response["text"] = "El borrador laboral está por completar. Cuando confirmes los certificados, podrás ver qué importes se incluyeron y de dónde salen."
@@ -237,11 +307,45 @@ def answer(snap, topic):
         ]
         response["sources"] = employment_sources(guided, "withholding")
         response["action"] = "assessment"
+    elif topic == "resultado" and (guided["tax"].get("draft_guide") or {}).get("status") == "ready":
+        draft = guided["tax"]["draft_guide"]
+        response["text"] = f"{draft['summary']} En Mi año tienes el borrador base casilla por casilla para ajustarlo directamente en MUISCA."
+        response["action"] = "assessment"
     elif topic == "resultado":
         response["text"] = guided["tax"]["reason"] or "La estimación está pendiente. Completa el paso actual de Mi año."
     if topic in ("empleadores", "retenciones", "resultado"):
         response["reference"] = FORM
     return response
+
+
+def _report_draft_guide(draft, money):
+    if not draft:
+        return ""
+    if draft.get("status") != "ready":
+        return f"<p><strong>{html.escape(draft['title'])}:</strong> {html.escape(draft['summary'])}</p>"
+    rows = "".join(
+        f"<tr><td>{html.escape(item['casilla'])}</td><th scope='row'>{html.escape(item['label'])}</th>"
+        f"<td>{html.escape(money(item['value']) if item.get('value') is not None else 'Por definir')}</td>"
+        f"<td>{html.escape(item['source'])}</td><td>{html.escape(item['note'])}</td></tr>"
+        for item in draft.get("lines") or []
+    )
+    adjustments = draft.get("adjustments") or []
+    adj_html = ""
+    if adjustments:
+        adj_items = "".join(
+            f"<li><strong>Casilla {html.escape(adj['casillas'])} · {html.escape(adj['title'])}</strong>"
+            + (f" ({html.escape(money(adj['value']))})" if adj.get("value") is not None else "")
+            + f": {html.escape(adj['detail'])}</li>"
+            for adj in adjustments
+        )
+        adj_html = f"<h4>Conceptos adicionales por revisar en MUISCA</h4><ul>{adj_items}</ul>"
+    return (
+        f"<h3>{html.escape(draft['title'])}</h3>"
+        f"<p><strong>{html.escape(draft['summary'])}</strong></p>"
+        f"<p><small>{html.escape(draft['disclaimer'])}</small></p>"
+        "<table><thead><tr><th>Casilla</th><th>Concepto</th><th>Importe base</th><th>Origen</th><th>Nota</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table>{adj_html}"
+    )
 
 
 def report(snap, money, packaged=False):
@@ -279,8 +383,19 @@ def report(snap, money, packaged=False):
     elif tax["step"] == "sin_criterio":
         taxes = "<h2>Revisión de obligación</h2><p>Los datos confirmados de este perfil quedaron por debajo de los criterios revisados.</p>"
     else:
-        reason = tax["reason"] or "Faltan datos del caso para completar la revisión y estimar el impuesto."
-        taxes = f"<h2>Qué queda por resolver</h2><p>{html.escape(reason)}</p>"
+        screen = tax["screening"]
+        reported_hits = [r for r in screen.get("criteria", []) if r.get("reported_met") is True]
+        oblig = ""
+        if reported_hits:
+            hit_rows = "".join(f"<li>{html.escape(r['label'])}: {money(r['reported'])} (tope {money(r['limit'])})</li>" for r in reported_hits)
+            oblig = f"<p><strong>Criterio reportado en Exógena:</strong></p><ul>{hit_rows}</ul>"
+        items = tax.get("guidance") or []
+        steps = ("<ol>" + "".join(
+            f"<li><strong>{html.escape(i['title'])}</strong> — {html.escape(i['action'])} "
+            f"<small>({html.escape(i['where'])})</small></li>" for i in items
+        ) + "</ol>") if items else f"<p>{html.escape(tax['reason'] or 'Faltan datos del caso para completar la revisión y estimar el impuesto.')}</p>"
+        draft_html = _report_draft_guide(tax.get("draft_guide"), money)
+        taxes = f"<h2>Cómo proceder con tu caso</h2>{oblig}{draft_html}{steps}"
     if guided["intake"]["payroll"]:
         rows = "".join(f'<li>{html.escape(group["name"])} · {", ".join("Reporte!" + html.escape(row["cell"]) for row in group["rows"])}</li>'
                        for group in guided["intake"]["payroll"])

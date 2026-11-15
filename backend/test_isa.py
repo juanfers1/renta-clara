@@ -390,3 +390,33 @@ class LocalIsaTests(unittest.TestCase):
         self.assertEqual(preview["state"], "disponible")
         self.assertEqual(preview["payroll"][0]["rows"][0]["cents"], "1200000000")
         self.assertEqual(preview["bank_rows"], 1)
+
+    def test_pendientes_and_status_note_explain_unknown_contexto_answers(self):
+        snap = {
+            "revision": "rev-unknown",
+            "case": {"year": "2025"},
+            "exogena_comparison": {"comparable": False},
+            "annual": {
+                "profile": "one",
+                "intake": {"state": "pendiente", "payroll": [], "additional": []},
+                "certificates": [{"id": "d1", "revision_id": 1, "kind": "employment_first", "confirmed": {"wages": {"value": "1000", "page": 1}, "withholding": {"value": "0", "page": 1}, "gross": {"value": "1000", "page": 1}}}],
+                "totals": {"wages": "1000", "withholding": "0"},
+                "issue": None,
+                "tax_revision": 1,
+                "receipt": None,
+                "tax": {
+                    "step": "revisar",
+                    "reason": "Confirma tu residencia fiscal.",
+                    "facts": {"resident": "unknown", "iva": "unknown", "first": "unknown", "other": "unknown"},
+                    "screening": {"status": "pendiente", "criteria": []},
+                    "estimate": None,
+                    "guidance": [{"key": "resident", "kind": "por_confirmar"}],
+                },
+            },
+            "filing": "no_presentada",
+        }
+        ctx = isa_context.case_context(snap)
+        self.assertIn("«No sé»", isa_context.case_status_note(ctx))
+        reply = annual.answer(snap, "pendientes")
+        self.assertIn("«No sé»", reply["text"])
+        self.assertIn("Mi año", reply["text"])

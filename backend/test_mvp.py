@@ -124,6 +124,52 @@ class MVPTests(unittest.TestCase):
             self.assertIsNone(db.execute("SELECT id FROM operations WHERE id=?", ("a"*32,)).fetchone())
         self.assertEqual(self.a.request(path, {"name": "falso.xlsx", "base64": base64.b64encode(b"no es excel").decode()})[0], 422)
 
+    def test_temporary_f210_inspection_is_private_and_not_saved(self):
+        from reportlab.pdfgen import canvas
+
+        def build_f210(identity_str, year_str):
+            buf = io.BytesIO()
+            doc = canvas.Canvas(buf, pagesize=(612, 792))
+            doc.setFont("Helvetica", 8)
+            doc.drawString(392.0, 792 - 32.7 - 6.0, "PRIVADA")
+            doc.drawString(33.8, 792 - 78.8 - 6.0, "Espacio reservado para la DIAN")
+            for idx, ch in enumerate(year_str):
+                doc.drawString(67.9 + idx * 10.7, 792 - 63.1 - 6.0, ch)
+            doc.drawString(480.7, 792 - 73.6 - 6.0, "20259990001112")
+            for idx, ch in enumerate(identity_str):
+                doc.drawString(86.7 + idx * 10.9, 792 - 170.1 - 6.0, ch)
+            for x1, top, val in ((252.0, 192.2, "90,000,000"), (411.0, 192.2, "5,000,000"),
+                                 (230.0, 216.2, "70,000,000"), (590.0, 216.2, "0"),
+                                 (230.0, 240.2, "5,600,000"), (590.0, 252.2, "0"),
+                                 (590.0, 600.2, "0"), (590.0, 612.2, "1,200,000"),
+                                 (451.0, 648.2, "0"), (590.0, 648.2, "1,200,000")):
+                doc.drawRightString(x1, 792 - top - 6.0, val)
+            doc.save()
+            return buf.getvalue()
+
+        path = f"/api/cases/{self.case}/inspect-f210"
+        valid_pdf = build_f210("1000000001", "2025")
+        payload = {"name": "borrador-210.pdf", "base64": base64.b64encode(valid_pdf).decode()}
+        self.assertEqual(self.b.request(path, payload)[0], 404)
+        status, result, _ = self.a.request(path, payload)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["state"], "datos_extraidos")
+        self.assertFalse(result["saved"])
+        self.assertTrue(result["titular_coincide"])
+        self.assertTrue(result["anio_coincide"])
+        self.assertNotIn("identificacion", result)
+        self.assertEqual(result["values"]["gross"], "7000000000")
+        self.assertEqual(result["values"]["balance_kind"], "a_favor")
+        self.assertEqual(self.snap()["documents"], [])
+        self.assertFalse((Path(self.temp.name) / "files").exists())
+
+        mismatch_pdf = build_f210("1000000002", "2024")
+        status, mismatch, _ = self.a.request(path, {"name": "otro.pdf", "base64": base64.b64encode(mismatch_pdf).decode()})
+        self.assertEqual(status, 200, mismatch)
+        self.assertFalse(mismatch["titular_coincide"])
+        self.assertFalse(mismatch["anio_coincide"])
+        self.assertEqual(self.a.request(path, {"name": "falso.pdf", "base64": base64.b64encode(b"no pdf").decode()})[0], 422)
+
     def test_exogena_workflow_checks_issuer_and_prepares_without_a_draft(self):
         from openpyxl import Workbook
         status, case, _ = self.a.request("/api/cases", {
@@ -939,6 +985,8 @@ class MVPTests(unittest.TestCase):
 class MoneyTests(unittest.TestCase):
     def test_colombian_money_is_exact_and_missing_not_zero(self):
         self.assertEqual(cents("42.850.000,01"), "4285000001")
+        self.assertEqual(cents("250,420.55"), "25042055")
+        self.assertEqual(cents("4,120,310.99"), "412031099")
         self.assertEqual(cents("0"), "0")
         self.assertEqual(cents("9999999999999999,99"), "999999999999999999")
         for invalid in ("", "42,850,000", "1.23", "NaN", "-100", "1e8"):
