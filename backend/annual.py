@@ -20,10 +20,10 @@ ESTIMATE_LINES = {
     "132": "Retenciones del año", "133": "Anticipo estimado del año siguiente",
 }
 TOPICS = {
-    "pendientes": r"que (?:me )?falta|siguiente paso|por hacer|que sigue|debo subir|necesito adjuntar",
+    "pendientes": r"que (?:(?:datos|documentos|certificados) )?(?:me )?falta|siguiente paso|por hacer|que sigue|debo subir|necesito adjuntar",
     "obligacion": r"me toca (?:declarar|presentar)|debo (?:declarar|presentar)|tengo que (?:declarar|presentar)|obligaci|tope",
     "empleadores": r"empleador|empresa|trabajo|empleo|sueldo|salari|ingreso|pago laboral",
-    "retenciones": r"retenci|descont|descuento",
+    "retenciones": r"retenci|\bretuv|descont|descuento",
     "banco": r"banco|cuenta|saldo|diferencia|certificado bancario",
     "exogena": r"exogena|sugerida|excel|terceros",
     "resultado": r"declara|borrador|210|impuesto|pagar|present|firma|saldo a favor|saldo estimado",

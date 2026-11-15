@@ -35,9 +35,13 @@ rc_demo_dir=$(mktemp -d /tmp/rc-mi-anio-XXXXXX)
 
 ### Probar a Isa
 
-En el caso sintético, selecciona **Tengo información de la DIAN** para identificar lo que reportó cada empleador y dónde revisarlo. Puedes cambiar a **La revisaré con mi contador** en el mismo expediente y descargar el avance con una pregunta para conversar. Para seguir por tu cuenta, selecciona **La quiero preparar yo**.
+Abre **Hablar con Isa** para ver preguntas sugeridas según el paso o escribir la tuya. En **Cómo quieres avanzar**, selecciona **Tengo información de la DIAN** y toca la pregunta sugerida para identificar lo que reportó cada empleador. Con **La revisaré con mi contador** puedes pedir una pregunta para conversar y descargar el avance. Para seguir por tu cuenta, selecciona **La quiero preparar yo**.
 
-En el resultado, usa **Explícame esta cifra** y pregunta «¿Dónde veo esos $800.000?». Puedes abrir el soporte de la retención desde la respuesta. La conversación vive en la pestaña mientras trabajas en el mismo caso y se reinicia si cambia la evidencia.
+En el resultado, usa **Explícame esta cifra** y pregunta «¿Dónde veo esos $800.000?». Abre el PDF de la retención desde la respuesta. Al cerrarlo vuelves a la conversación, y al cerrar Isa vuelves a la cifra. La pestaña conserva las últimas cuatro respuestas del caso mientras la evidencia siga vigente.
+
+Puedes continuar con «No entiendo» o **Explícamelo más fácil**. Isa vuelve a explicar el tema y comprueba el importe anterior contra los soportes actuales. Pregunta luego «¿En qué documento aparece?» para conservar la referencia a ese importe. Una cifra que no se puede identificar genera una petición de aclaración. Los años y números de formulario se mantienen fuera de la búsqueda de importes.
+
+Para comprobarlo con las muestras, pregunta por los **$2.000.000** del resultado y después por los **$800.000** del segundo empleo. La primera respuesta conserva el desglose de la estimación y la segunda señala el segundo certificado. «No entiendo» debe mantener esa retención y su página. «¿Y esos $999.999?» debe pedir que aclares la cifra. Antes de completar ambos certificados, «¿Qué datos me falta revisar?» debe nombrar el certificado que falta cargar o confirmar y llevarte a ese paso.
 
 La guía integrada está disponible con el arranque normal. Para probar la opción generativa, inicia Qwen local con una API compatible con OpenAI ligada a `127.0.0.1`. Indica el puerto y, si el servidor usa otro nombre, el identificador que muestra su lista de modelos.
 
@@ -48,12 +52,12 @@ La guía integrada está disponible con el arranque normal. Para probar la opci�
 
 Para oMLX, el comando de prueba es `omlx serve --model-dir /ruta/a/modelos --host 127.0.0.1 --port 8915 --headless --no-cache`. Con llama-server se puede mantener el alias `renta-clara-qwen` y omitir `--guide-model`. Si tu servidor local exige autenticación, pasa la clave al proceso mediante `RENTA_CLARA_GUIDE_API_KEY`.
 
-**Isa · IA local** indica que Qwen interpretó la consulta y redactó la introducción. La app produce la explicación con los importes, estados y enlaces del expediente. El modelo recibe la pregunta con correos, números y enlaces enmascarados, además del tema anterior y el paso activo. El uso generativo se limita al modo de desarrollo. Si tarda demasiado o la respuesta queda fuera del formato admitido, **Isa · Guía del caso** muestra la explicación integrada.
+**Isa · IA local** indica que Qwen interpretó la consulta y redactó la introducción. La app produce la explicación con los importes, estados, tarjetas de hechos y fuentes del expediente. Para dudas generales del proceso (RUT, firma electrónica, residencia fiscal, soportes de patrimonio, perfiles fuera del cálculo automático o presentación ante la DIAN), Isa consulta la biblioteca curada por año gravable en [fuentes de Isa](fuentes-isa.md) y cita la sección oficial de la DIAN y su fecha de revisión. El modelo recibe la pregunta con correos, números y enlaces enmascarados, además de banderas sanitizadas del estado del caso. El uso generativo se limita al modo de desarrollo. Si tarda demasiado o la respuesta queda fuera del formato admitido, **Isa · Guía del caso** muestra la explicación integrada.
 
-La sugerida y los borradores de un contador se revisan con orientación y los soportes disponibles. Esta versión lee el Excel de exógena y los certificados compatibles. El trámite oficial se completa en la DIAN.
+La sugerida y los borradores de un contador se revisan con orientación y los soportes disponibles. Esta versión lee el Excel de exógena y los certificados compatibles. El trámite oficial se completa en la DIAN; Isa no confirma soportes ni radica declaraciones desde la conversación.
 
 ## Comprobación de esta versión
 
-Pasaron 132 pruebas de backend, incluidas las del modo protegido en macOS, y 50 de frontend. Se recorrió la demo desde la carga de Excel hasta el ZIP y la constancia en el navegador, con revisión a 1440, 390 y 320 px. Las comprobaciones se hicieron con insumos sintéticos. Queda pendiente contrastar la estimación con casos reales revisados por un profesional y observar el recorrido con personas que normalmente delegan la declaración.
+En la revisión de continuidad de Isa del 14 de noviembre de 2026 se comprobaron en navegador la carga y confirmación de dos certificados, las preguntas de seguimiento, los errores y reintentos, las fuentes con retorno de foco y las vistas a 1440, 390 y 320 px con insumos sintéticos y la guía integrada. Tras incorporar la biblioteca DIAN 2025, las tarjetas de hechos, las citas oficiales y las correcciones de revisión de la guía local, la suite automatizada ejecuta 149 pruebas de backend (147 aprobadas y 2 omitidas de `test_protected_mode` por requerir `RC_TEST_WORKER_SOCKET`) y 57 pruebas de frontend. Queda pendiente comprobar visualmente en navegador las nuevas tarjetas y citas, probar esta revisión con Qwen local y el modo protegido, contrastar la estimación con un profesional y observar el recorrido con personas que normalmente delegan la declaración.
 
 Los expedientes anteriores conservan sus archivos y confirmaciones. Si un certificado guardado con el lector anterior carece de ingresos brutos o aportes, se pueden transcribir los campos desde la página de origen o volver a cargar el PDF con el lector actualizado y confirmar la nueva versión.

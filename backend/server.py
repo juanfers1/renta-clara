@@ -586,18 +586,22 @@ class Handler(BaseHTTPRequestHandler):
         session = self.require(db, True)
         user = session["user_id"]
         store = self.server.store
-        if not annual.supported(store.own_case(db, user, case_id)):
+        case = store.own_case(db, user, case_id)
+        if not annual.supported(case):
             raise LookupError()
-        question, goal, focus, previous = isa.options(data)
-        topic = isa.select_topic(question, goal, focus, previous)
+        question, goal, focus, previous, previous_amount = isa.options(data)
+        topic = isa.select_topic(question, goal, focus, previous, case["year"])
         snap = store.snapshot(db, user, case_id)
         guide = self.server.guide
         if not guide:
-            return (200, isa.answer(snap, topic, goal, question))
+            return (200, isa.answer(snap, topic, goal, question, previous_amount=previous_amount))
 
         # Release the read transaction before waiting on local inference.
+        sanitized_state = isa.isa_context.model_state(snap, topic)
         db.commit()
-        model = guide.respond(question, goal, focus, previous, topic, snap["annual"])
+        model = (guide.respond(question, goal, focus, previous, topic, snap["annual"], sanitized_state)
+                 if isinstance(guide, isa.LocalGuide)
+                 else guide.respond(question, goal, focus, previous, topic, snap["annual"]))
         db.execute("BEGIN")
         if self.require(db, True)["user_id"] != user:
             raise PermissionError("La sesión cambió. Actualiza la página e intenta de nuevo.")
@@ -605,9 +609,9 @@ class Handler(BaseHTTPRequestHandler):
         latest = store.snapshot(db, user, case_id)
         if snap["revision"] != latest["revision"] or annual.evidence_stamp(snap) != annual.evidence_stamp(latest):
             return (409, {"error": "Tus soportes cambiaron. Vuelve a preguntar con los datos actualizados."})
-        if model and (model[0] == topic or (topic == "otra" and not focus)):
-            return (200, isa.answer(latest, model[0], goal, question, model[1]))
-        return (200, isa.answer(latest, topic, goal, question))
+        if model and (not focus or model[0] == focus):
+            return (200, isa.answer(latest, model[0], goal, question, model[1], previous_amount))
+        return (200, isa.answer(latest, topic, goal, question, previous_amount=previous_amount))
 
     def inspect_exogena(self, db, user, case_id, data):
         from exogena_reader import REPORT_SCHEMA

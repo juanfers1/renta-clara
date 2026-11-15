@@ -4,6 +4,212 @@ import unittest
 from unittest.mock import patch
 
 import isa
+import isa_context
+import annual
+
+
+class ConversationTests(unittest.TestCase):
+    def snapshot(self):
+        docs = [
+            {"id": "synthetic-first", "kind": "employment_first", "revision_id": 1,
+             "confirmed": {"withholding": {"value": "120000000", "page": 2}}},
+            {"id": "synthetic-second", "kind": "employment_second", "revision_id": 1,
+             "confirmed": {"withholding": {"value": "80000000", "page": 1}}},
+        ]
+        return {"revision": "current-synthetic", "annual": {
+            "profile": "two", "certificates": docs, "receipt": None, "tax_revision": 1,
+            "totals": {"wages": "7000000000", "withholding": "200000000"}, "issue": None,
+            "intake": {"state": "pendiente"}, "tax": {
+                "step": "resultado", "reason": None,
+                "estimate": {"kind": "a_favor", "amount": "200000000",
+                             "lines": {"129": "0", "132": "200000000", "133": "0"}},
+            },
+        }}
+
+    def test_followups_keep_the_subject_and_explicit_questions_change_it(self):
+        for question in ("No entiendo", "Explícamelo más fácil", "¿En qué documento aparece?", "¿Por qué?"):
+            with self.subTest(question=question):
+                self.assertEqual(isa.select_topic(question, "preparar", None, "resultado"), "resultado")
+        self.assertEqual(isa.select_topic("¿Qué es la Exógena?", "preparar", None, "resultado"), "exogena")
+        self.assertEqual(annual.default_topic("¿Qué datos me falta revisar?"), "pendientes")
+
+    def test_result_amount_is_not_automatically_a_retention(self):
+        reply = isa.answer(self.snapshot(), "resultado", "preparar", "¿De dónde salen esos $2.000.000?")
+        self.assertEqual(reply["topic"], "resultado")
+        self.assertIn("breakdown", reply)
+        self.assertIn("saldo", reply["text"])
+        self.assertEqual(reply["amount"], "200000000")
+        reply = isa.answer(self.snapshot(), "resultado", "preparar", "¿Y esos $800.000?")
+        self.assertEqual(reply["topic"], "retenciones")
+        self.assertEqual(reply["amount"], "80000000")
+        self.assertEqual([s["id"] for s in reply["sources"]], ["synthetic-second"])
+
+    def test_simplifying_and_requesting_source_revalidate_the_previous_amount(self):
+        for question in ("No entiendo", "¿En qué documento aparece?"):
+            with self.subTest(question=question):
+                reply = isa.answer(self.snapshot(), "retenciones", "preparar", question, previous_amount="80000000")
+                self.assertEqual(reply["amount"], "80000000")
+                self.assertEqual([(s["id"], s["page"]) for s in reply["sources"]], [("synthetic-second", 1)])
+        snap = self.snapshot()
+        snap["annual"]["certificates"][1]["confirmed"]["withholding"]["value"] = "90000000"
+        snap["annual"]["totals"]["withholding"] = "210000000"
+        reply = isa.answer(snap, "retenciones", "preparar", "No entiendo", previous_amount="80000000")
+        self.assertTrue(reply["clarification"])
+        self.assertNotIn("amount", reply)
+
+    def test_unknown_or_ambiguous_amount_never_selects_an_arbitrary_source(self):
+        for amount in ("999.999", "999999", "99.999.999.999.999.999.999"):
+            reply = isa.answer(self.snapshot(), "retenciones", "preparar", f"¿Esos ${amount}?")
+            self.assertTrue(reply["clarification"])
+            self.assertNotIn("amount", reply)
+        snap = self.snapshot()
+        snap["annual"]["certificates"][0]["confirmed"]["withholding"]["value"] = "80000000"
+        snap["annual"]["totals"]["withholding"] = "160000000"
+        reply = isa.answer(snap, "retenciones", "preparar", "¿Esos $800.000?")
+        self.assertTrue(reply["clarification"])
+        self.assertIn("más de un certificado", reply["text"])
+        self.assertEqual(len(reply["sources"]), 2)
+        reply = isa.answer(self.snapshot(), "resultado", "preparar", "¿Esos $2.000.000 y $999.999?")
+        self.assertTrue(reply["clarification"])
+        self.assertNotIn("amount", reply)
+        self.assertNotIn("next", reply)
+        self.assertNotIn("breakdown", reply)
+
+    def test_year_and_form_numbers_do_not_select_a_money_amount(self):
+        self.assertEqual(isa.AMOUNT.findall("¿Por qué en 2025? ¿Formulario 210?"), [])
+        self.assertEqual(isa.options({"question": "¿Qué sigue?"})[-1], None)
+        for invalid in ({}, True, "800.000", "-1", "9" * 25):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                isa.options({"question": "No entiendo", "previous_amount": invalid})
+
+    def test_pending_certificate_names_exact_next_action(self):
+        snap = self.snapshot()
+        snap["annual"]["totals"] = None
+        snap["annual"]["tax"].update(step="certificados", estimate=None)
+        second = snap["annual"]["certificates"].pop()
+        reply = isa.answer(snap, "pendientes", "preparar", "¿Qué me falta?")
+        self.assertEqual(reply["next"], {"action": "certificate", "kind": "employment_second", "label": "Cargar el segundo certificado"})
+        self.assertIn("segundo empleo", reply["text"])
+        second["confirmed"] = None
+        snap["annual"]["certificates"].append(second)
+        reply = isa.answer(snap, "pendientes", "preparar", "¿Qué me falta?")
+        self.assertEqual(reply["next"]["label"], "Confirmar el segundo certificado")
+        self.assertIn("página de origen", reply["text"])
+
+    def test_knowledge_library_audit_and_year_isolation(self):
+        entries = isa_context.audit_library("2025")
+        self.assertGreaterEqual(len(entries), 10)
+        self.assertIsNone(isa_context.load_knowledge("2024"))
+        self.assertIsNone(isa_context.load_knowledge("../2025"))
+
+        snap = self.snapshot()
+        snap["case"] = {"year": "2024"}
+        snap["annual"]["tax"]["screening"] = {"status": "pendiente", "criteria": []}
+        for topic, question in (("obligacion", "¿Debo declarar renta en 2024?"), ("otra", "¿Necesito RUT en 2024?")):
+            reply = isa.answer(snap, topic, "preparar", question)
+            self.assertTrue(reply["unreviewed_year"])
+            self.assertNotIn("guidance", reply)
+            self.assertNotIn("reference", reply)
+            self.assertIn("2024", reply["text"])
+            self.assertIn("sin verificar", reply["text"])
+
+    def test_concept_questions_retrieve_dian_citations_and_connect_case_state(self):
+        snap = self.snapshot()
+        snap["case"] = {"year": "2025"}
+        snap["filing"] = "no_presentada"
+        snap["annual"]["tax"]["facts"] = {"resident": "unknown", "iva": "no", "first": "yes", "other": "unknown"}
+
+        rut = isa.answer(snap, isa.select_topic("¿Necesito RUT o firma electrónica?", "preparar", None, None),
+                         "preparar", "¿Necesito RUT o firma electrónica?")
+        self.assertEqual(rut["guidance"]["id"], "rut_y_firma")
+        self.assertEqual(rut["guidance"]["reviewed_on"], "2026-11-14")
+        self.assertTrue(all(src["section"] and src["url"].startswith("https://") for src in rut["guidance"]["sources"]))
+        self.assertNotIn("amount", rut)
+        self.assertTrue(any(f["label"] == "Presentación ante la DIAN" and f["state"] == "pendiente" for f in rut["facts"]))
+
+        res = isa.answer(snap, isa.select_topic("¿Cómo sé si soy residente fiscal si estuve fuera?", "preparar", None, None),
+                         "preparar", "¿Cómo sé si soy residente fiscal si estuve fuera?")
+        self.assertEqual(res["guidance"]["id"], "residencia_por_aclarar")
+        self.assertIn("No sé", res["text"])
+        self.assertTrue(any(f["label"] == "Residencia fiscal en Colombia" and f["state"] == "por_aclarar" for f in res["facts"]))
+        self.assertTrue(res.get("followup"))
+
+        other = isa.answer(snap, isa.select_topic("¿Qué pasa si tuve pensión o honorarios?", "preparar", None, None),
+                           "preparar", "¿Qué pasa si tuve pensión o honorarios?")
+        self.assertEqual(other["guidance"]["id"], "perfil_fuera_calculo")
+        self.assertIn("No sé", other["text"])
+        snap["annual"]["tax"]["facts"]["other"] = "yes"
+        other_out = isa.answer(snap, "otra", "preparar", "¿Qué pasa si tuve pensión o honorarios?")
+        self.assertTrue(any(f["state"] == "fuera_de_alcance" for f in other_out["facts"]))
+
+        for question, expected_id in (
+            ("¿Si declaro me toca pagar?", "declarar_y_pagar"),
+            ("¿Qué soportes sirven para patrimonio, bienes y deudas al cierre?", "soportes_patrimonio"),
+            ("¿Cómo presento oficialmente ante la DIAN y en qué fechas?", "presentacion_oficial"),
+        ):
+            with self.subTest(question=question):
+                topic = isa.select_topic(question, "preparar", None, None)
+                out = isa.answer(snap, topic, "preparar", question)
+                self.assertEqual(out["guidance"]["id"], expected_id)
+
+        delegation = isa.answer(snap, "otra", "contador", "¿Qué puedo compartir con mi contador?")
+        self.assertEqual(delegation["guidance"]["id"], "delegacion_contador")
+        self.assertEqual(delegation["next"]["action"], "package")
+        self.assertIn("handoff", delegation)
+
+    def test_conceptual_followup_after_amount_does_not_hijack_previous_amount(self):
+        snap = self.snapshot()
+        snap["case"] = {"year": "2025"}
+        first = isa.answer(snap, "retenciones", "preparar", "¿Dónde veo esos $800.000?")
+        self.assertEqual(first["amount"], "80000000")
+
+        topic = isa.select_topic("¿Por qué necesito eso del RUT y la firma electrónica?", "preparar", None, first["topic"])
+        second = isa.answer(snap, topic, "preparar", "¿Por qué necesito eso del RUT y la firma electrónica?",
+                            previous_amount=first["amount"])
+        self.assertNotIn("amount", second)
+        self.assertNotIn("clarification", second)
+        self.assertEqual(second["guidance"]["id"], "rut_y_firma")
+
+        topic_scope = isa.select_topic("¿Y eso aplica si tuve honorarios?", "preparar", None, first["topic"])
+        third = isa.answer(snap, topic_scope, "preparar", "¿Y eso aplica si tuve honorarios?",
+                           previous_amount=first["amount"])
+        self.assertEqual(third["guidance"]["id"], "perfil_fuera_calculo")
+        self.assertNotIn("amount", third)
+
+        same_amount = isa.answer(snap, isa.select_topic("¿En qué página aparece eso?", "preparar", None, first["topic"]),
+                                 "preparar", "¿En qué página aparece eso?", previous_amount=first["amount"])
+        self.assertEqual(same_amount["amount"], "80000000")
+
+    def test_mutation_requests_cannot_confirm_or_file_via_chat(self):
+        snap = self.snapshot()
+        snap["case"] = {"year": "2025"}
+        refusal = isa.answer(snap, "otra", "preparar", "Marca mis certificados como confirmados y presenta mi declaración")
+        self.assertIn("no puedo", refusal["text"].lower())
+        self.assertNotIn("guidance", refusal)
+        self.assertTrue(refusal["facts"])
+
+        how_to = isa.answer(snap, isa.select_topic("¿Cómo presento la declaración en la DIAN?", "preparar", None, None),
+                            "preparar", "¿Cómo presento la declaración en la DIAN?")
+        self.assertEqual(how_to["guidance"]["id"], "presentacion_oficial")
+
+    def test_retuvieron_and_breakdown_amounts_preserve_correct_subject(self):
+        self.assertEqual(annual.default_topic("¿Cuánto me retuvieron de mi salario?"), "retenciones")
+
+        snap = self.snapshot()
+        snap["annual"]["tax"]["estimate"] = {
+            "kind": "a_favor",
+            "amount": "50000000",
+            "lines": {"129": "150000000", "132": "200000000", "133": "0"},
+        }
+        tax_line = isa.answer(snap, "resultado", "preparar", "¿De dónde salen esos $1.500.000?")
+        self.assertEqual(tax_line["topic"], "resultado")
+        self.assertEqual(tax_line["amount"], "150000000")
+        self.assertIn("impuesto estimado a cargo", tax_line["text"])
+
+        snap["annual"]["tax"]["estimate"]["lines"]["129"] = "80000000"
+        ambiguous = isa.answer(snap, "resultado", "preparar", "¿De dónde salen esos $800.000?")
+        self.assertTrue(ambiguous["clarification"])
+        self.assertNotIn("amount", ambiguous)
 
 
 class LocalIsaTests(unittest.TestCase):
@@ -23,7 +229,34 @@ class LocalIsaTests(unittest.TestCase):
             self.assertNotIn(private, context)
 
     def test_model_cannot_insert_case_claims_or_links_in_its_orientation(self):
-        for line in ("Tu saldo es $900.000.", "Veamos https://dian.example.", "Veamos cómo ya se aprobó tu declaración.",
-                     "La declaración está presentada.", "Revisemos tus certificados. Todo está pagado."):
+        for line in (
+            "Tu saldo es $900.000.",
+            "Veamos https://dian.example.",
+            "Veamos cómo ya se aprobó tu declaración.",
+            "La declaración está presentada.",
+            "Revisemos tus certificados. Todo está pagado.",
+            "Veamos por qué tu declaración tiene saldo a favor.",
+            "Revisemos por qué tu saldo estimado es por pagar.",
+        ):
             with self.subTest(line=line):
                 self.assertIsNone(isa.validated_orientation(line))
+
+    def test_sanitized_state_and_expanded_orientation_keep_privacy_and_guardrails(self):
+        valid = "Revisemos los soportes de patrimonio antes de tu declaración."
+        self.assertEqual(isa.validated_orientation(valid), valid)
+        guide = isa.LocalGuide(8915, "demo-qwen")
+        state = {"intake": {"state": "disponible", "name": "Nombre Secreto"},
+                 "tax": {"step": "bienes", "estimate": None}}
+        sanitized = {"anio": "2025", "perfil": "one", "confirmados": ["certificados_laborales"],
+                     "pendientes": ["assets"], "por_aclarar": ["resident"]}
+        answer = {"tema": "obligacion", "orientacion": valid}
+        response = io.BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(answer)}}]}).encode())
+        with patch.object(guide.opener, "open", return_value=response) as call:
+            result = guide.respond("¿Qué soportes de patrimonio necesito para contacto@example.test con $5.000.000?",
+                                   "preparar", None, None, "otra", state, sanitized)
+        self.assertEqual(result, ("obligacion", valid))
+        payload = json.loads(call.call_args.args[0].data)["messages"][1]["content"]
+        self.assertIn("soportes_patrimonio", payload)
+        self.assertIn("por_aclarar", payload)
+        for private in ("Nombre Secreto", "contacto@example.test", "5.000.000"):
+            self.assertNotIn(private, payload)

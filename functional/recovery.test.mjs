@@ -186,6 +186,28 @@ test('owner sees why an exogenous report with no balance cannot be confirmed',()
   assert.match(html,/no incluye filas con el concepto/);
   assert.doesNotMatch(html,/data-form="exogena-confirm"/);
 });
+test('pending bank comparison leads to the exact source and the confirmed row keeps its cell',()=>{
+  const h=harness(async()=>response(200,{}));
+  h.run(sharedSnapshot+`snap.role='owner';snap.case.workflow='exogena';
+    snap.exogena_comparison={comparable:false,reason:'Pendiente'};
+    snap.exogena_reports=[{id:'e',version:1,name:'demo.xlsx',confirmation:null,
+      extracted:{anio:'2025',titular_coincide:true,registros:[{detalle:'Saldo cuentas bancarias (Titular Principal)',
+        valor:'42805000',reportante:'Banco ficticio',reportante_nit:'900123456',fuente:{fila:20,hoja:'Reporte',valor:'F20'}}]}}];`);
+  assert.match(h.run('exogenaComparisonCard(true)'),/documentos\/exogena.*Confirmar el saldo de la Exógena/s);
+  const support=h.run("documents('exogena')");
+  assert.match(support,/id="soporte-exogena" tabindex="-1"/);
+  assert.match(support,/Banco ficticio · \$ 42\.805\.000/);
+  assert.match(support,/Celda F20/);
+  assert.equal((support.match(/class="button primary lime"/g)||[]).length,1);
+  h.run('snap.exogena_reports[0].confirmation={row_number:20}');
+  assert.match(h.run('exogenaComparisonCard()'),/documentos\/bank.*Cargar el certificado bancario/s);
+  h.run("snap.documents=[{id:'pdf',kind:'bank',confirmed:null}]");
+  assert.match(h.run('exogenaComparisonCard()'),/campos\/pdf.*Confirmar campos del certificado bancario/s);
+  h.run("snap.role='reviewer'");
+  const shared=h.run('exogenaCard()');
+  assert.match(shared,/Fila 20 · celda F20/);
+  assert.doesNotMatch(shared,/data-form=|\/api\/exogena\/|Eliminar reporte/);
+});
 test('context-only changes hide previous conclusions while keeping a typed review',async()=>{
   const h=harness(async()=>response(200,{revision:'evidence-v1',review_revision:'context-v2'}));
   h.run(sharedSnapshot);h.form.dataset.dirty='yes';
@@ -253,6 +275,21 @@ test('the progress steps name the stage that is actually open and the result clo
   assert.match(h.run("annualPage(['caso','example','mi-anio'])"),/La presentación está sin comprobar/);
 });
 
+test('the situation questions are option cards and the shell reports the review status of the open case',()=>{
+  const h=harness(async()=>response(200,{}));
+  h.run(`snap={case:{id:'example',year:'2025',label:'Caso sintético'},human_review:'requiere_aclaracion'};`);
+  const form=h.run("annualTaxForm('contexto',{facts:{resident:'yes'}})");
+  assert.doesNotMatch(form,/<select/);
+  assert.equal(form.match(/type="radio"/g).length,12);
+  assert.match(form,/name="resident" value="yes" required checked/);
+  assert.doesNotMatch(form,/name="iva" value="(yes|no|unknown)" required checked/);
+  const shell=h.run("shell('contenido','mi-anio')");
+  assert.match(shell,/Revisión humana<strong>Requiere aclaración<\/strong>/);
+  assert.match(shell,/Sin conexión con la DIAN/);
+  h.run('snap=null');
+  assert.doesNotMatch(h.run("shell('contenido')"),/Revisión humana/);
+});
+
 test('Isa preserves the intent within a case and clears earlier turns when evidence or account changes',()=>{
   const h=harness(async()=>response(200,{}));
   h.run(`snap={case:{id:'first'},revision:'original',annual:{profile:'one',certificates:[]}};
@@ -263,5 +300,67 @@ test('Isa preserves the intent within a case and clears earlier turns when evide
   assert.equal(h.run('isaChat.turns.length'),0);
   h.run("isaChat.turns.push({question:'Otra pregunta'});session.user.id='other';syncIsa()");
   assert.equal(h.run('isaChat.goal'),'preparar');
+  assert.equal(h.run('isaChat.turns.length'),0);
+});
+
+test('Isa offers questions for the current step, selected path and previous answer',()=>{
+  const h=harness(async()=>response(200,{}));
+  assert.match(h.run("isaSuggestions(0,'preparar')"),/¿Qué es la Exógena\?/);
+  assert.match(h.run("isaSuggestions(3,'preparar')"),/¿Cómo se calculó mi saldo estimado\?/);
+  assert.match(h.run("isaSuggestions(0,'contador')"),/¿Qué me falta para compartir el avance\?/);
+  assert.match(h.run("isaSuggestions(3,'preparar','resultado')"),/¿De dónde salen mis retenciones\?/);
+  assert.doesNotMatch(h.run("isaSuggestions(3,'preparar','resultado')"),/¿Cómo se calculó mi saldo estimado\?/);
+});
+
+test('Isa renders fact cards, cited DIAN sources, and escaped followup suggestions',()=>{
+  const h=harness(async()=>response(200,{}));
+  const payload=JSON.stringify({
+    topic:'obligacion',
+    text:'Explicación conectada a tu caso.',
+    reference:'https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/abc/',
+    facts:[
+      {label:'Certificados laborales',value:'1 confirmado',state:'confirmado',source:'Certificados'},
+      {label:'Residencia <script>',value:'Marcada «No sé»',state:'por_aclarar',source:'Situación'},
+      {label:'Presentación DIAN',value:'Pendiente',state:'pendiente'},
+    ],
+    guidance:{
+      id:'rut_y_firma',
+      title:'RUT y firma <img onerror=alert(1)>',
+      scope:'personas naturales AG2025',
+      reviewed_on:'2026-11-14',
+      summary:'Resumen oficial breve.',
+      sources:[
+        {title:'Portal DIAN',section:'Sección RUT',url:'https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/abc/'},
+        {title:'Malo',section:'XSS',url:'javascript:alert(1)'},
+      ],
+    },
+    followup:'¿Cómo activo mi firma electrónica en la DIAN?',
+  });
+  const html=h.run(`isaReply('¿Necesito RUT?', ${payload})`);
+  assert.match(html,/class="isa-case-facts"/);
+  assert.match(html,/isa-state-confirmado[\s\S]*Confirmado/);
+  assert.match(html,/isa-state-por_aclarar[\s\S]*Por aclarar/);
+  assert.doesNotMatch(html,/<script>|<img onerror=|javascript:alert/);
+  assert.match(html,/Referencia DIAN · personas naturales AG2025 · Revisado 2026-11-14/);
+  assert.match(html,/Portal DIAN · Sección RUT/);
+  // Exact matching result.reference should not duplicate the guidance source link.
+  assert.doesNotMatch(html,/Ver referencia de la DIAN/);
+
+  const chips=h.run("isaSuggestions(1,'preparar','resultado',false,'¿Qué pasa si tuve <script> pensión?')");
+  assert.match(chips,/¿Qué pasa si tuve &lt;script&gt; pensión\?/);
+  assert.match(chips,/Explícamelo más fácil/);
+});
+
+test('refreshEvidence preserves selected Isa goal while clearing turns on dirty forms',async()=>{
+  const h=harness(async()=>response(200,{revision:'new',annual:{profile:'one',certificates:[],intake:{state:'pendiente'},tax:{step:'contexto'}}}));
+  h.form.dataset.dirty='yes';
+  h.run(`snap={case:{id:'first'},revision:'original',annual:{profile:'one',certificates:[]}};
+    syncIsa();isaChat.goal='contador';isaChat.turns.push({question:'Pregunta anterior'});`);
+  const before=h.run('isaChat');
+  await h.run('refreshEvidence()');
+  assert.notEqual(h.run('isaChat'),before);
+  assert.equal(h.run('isaChat.turns.length'),0);
+  h.run("snap={case:{id:'first'},revision:'new',annual:{profile:'one',certificates:[]}};syncIsa()");
+  assert.equal(h.run('isaChat.goal'),'contador');
   assert.equal(h.run('isaChat.turns.length'),0);
 });
