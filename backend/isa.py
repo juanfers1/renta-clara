@@ -59,13 +59,20 @@ def options(data):
     goal = data.get("goal", "preparar")
     focus, previous = data.get("focus"), data.get("previous_topic")
     previous_amount = data.get("previous_amount")
+    previous_guidance = data.get("previous_guidance")
     if not isinstance(question, str) or not 3 <= len(question.strip()) <= 300:
         raise ValueError("Escribe una pregunta de 3 a 300 caracteres.")
     if goal not in GOALS or (focus is not None and focus not in FOCUS_TOPICS) or (previous is not None and previous not in TOPICS):
         raise ValueError("Elige una opción de ayuda disponible.")
     if previous_amount is not None and (not isinstance(previous_amount, str) or not re.fullmatch(r"[0-9]{1,24}", previous_amount)):
         raise ValueError("Vuelve a preguntar desde una cifra del caso.")
-    return question.strip(), goal, focus, previous, previous_amount
+    if previous_guidance is not None and (
+        not isinstance(previous_guidance, str)
+        or not re.fullmatch(r"[a-z0-9_]{1,64}", previous_guidance)
+        or previous_guidance not in isa_context.known_guidance_ids()
+    ):
+        raise ValueError("Elige una opción de ayuda disponible.")
+    return question.strip(), goal, focus, previous, previous_amount, previous_guidance
 
 
 def select_topic(question, goal, focus, previous, year="2025"):
@@ -82,7 +89,7 @@ def select_topic(question, goal, focus, previous, year="2025"):
     return topic
 
 
-def answer(snap, topic, goal, question, orientation=None, previous_amount=None):
+def answer(snap, topic, goal, question, orientation=None, previous_amount=None, previous_guidance=None):
     """Build Isa's grounded reply combining case facts, DIAN knowledge citations, and next steps."""
     ctx = isa_context.case_context(snap)
     if isa_context.is_mutation_attempt(question):
@@ -166,21 +173,30 @@ def answer(snap, topic, goal, question, orientation=None, previous_amount=None):
     guidance_match = isa_context.match_knowledge(library, question, topic, ctx) if library else None
     concept_mode = isa_context.is_concept_query(question, asked, None if not asked else "amount", topic, guidance_match)
     simple_requested = bool(SIMPLE.search(annual.plain(question)))
-    if simple_requested and not result.get("clarification"):
-        explain_simply(result, snap, selected)
-        if not result.get("simplified") and guidance_match:
-            result["text"] = isa_context.compose_concept_answer(guidance_match[0], ctx)
-            result["simplified"] = True
-    elif concept_mode and guidance_match:
+    followup_requested = simple_requested or bool(FOLLOW_UP.search(annual.plain(question)))
+    prev_entry = isa_context.find_entry(library, previous_guidance) if (library and not unreviewed_year) else None
+    if not result.get("clarification") and not asked and not guidance_match and prev_entry and contextual and followup_requested:
+        guidance_match = (prev_entry, 5.0, True)
+        concept_mode = True
+    if concept_mode and guidance_match:
         entry = guidance_match[0]
         if entry["id"] != "exogena_reporte_terceros":
-            for stale_key in ("amount", "breakdown", "sources", "spreadsheet"):
+            for stale_key in ("amount", "breakdown", "sources", "spreadsheet", "reports"):
                 result.pop(stale_key, None)
-        result["text"] = isa_context.compose_concept_answer(entry, ctx)
+        if topic not in entry["topics"]:
+            result["topic"] = isa_context.preferred_topic_for_entry(entry, "otra")
+        result["text"] = isa_context.compose_concept_answer(entry, ctx, simple=simple_requested)
+        if simple_requested:
+            result["simplified"] = True
         result["reference"] = entry["sources"][0]["url"]
         if entry["id"] in ("presentacion_oficial", "rut_y_firma", "declarar_y_pagar"):
             result["next"] = ({"action": "dian", "label": "Ver cómo presentar en la DIAN"}
                               if ctx["has_estimate"] or goal == "dian" else {"action": "task", "label": "Ir al paso actual"})
+    elif simple_requested and not result.get("clarification"):
+        explain_simply(result, snap, selected, breakdown_item)
+        if not result.get("simplified") and guidance_match:
+            result["text"] = isa_context.compose_concept_answer(guidance_match[0], ctx, simple=True)
+            result["simplified"] = True
 
     guided = snap["annual"]
     tax, intake = guided["tax"], guided["intake"]
@@ -244,8 +260,21 @@ def answer(snap, topic, goal, question, orientation=None, previous_amount=None):
     return result
 
 
-def explain_simply(result, snap, selected):
+def explain_simply(result, snap, selected, breakdown_item=None):
     topic, guided = result["topic"], snap["annual"]
+    if topic == "resultado" and breakdown_item:
+        label = breakdown_item["label"].lower()
+        if "impuesto" in label:
+            result["text"] = ("Esta cifra corresponde únicamente al impuesto estimado a cargo sobre tu base gravable. "
+                              "Todavía no tiene descontadas tus retenciones del año, por eso es distinta al saldo estimado final.")
+        elif "anticipo" in label:
+            result["text"] = ("Esta cifra corresponde únicamente al anticipo estimado para el año siguiente. "
+                              "Se suma al impuesto estimado antes de descontar tus retenciones, no es el saldo final.")
+        else:
+            result["text"] = (f"Esta cifra corresponde al renglón de {label} dentro del cálculo preliminar, "
+                              "no al saldo estimado final del borrador.")
+        result["simplified"] = True
+        return
     if topic == "retenciones":
         result["text"] = "Es dinero que tu empleador descontó de tus pagos a título de renta. Ese descuento se tiene en cuenta al calcular el saldo."
         result["text"] += (" Aquí puedes ver el importe de ese certificado y abrir la página donde aparece." if selected
@@ -334,6 +363,8 @@ class LocalGuide:
                         context[key] = sanitized_state[key]
             if match:
                 context["guia_dian"] = match[0]["id"]
+            elif isinstance(sanitized_state, dict) and sanitized_state.get("guia_dian"):
+                context["guia_dian"] = sanitized_state["guia_dian"]
             schema = {"type": "object", "properties": {"tema": {"enum": list(TOPICS)},
                                                       "orientacion": {"type": "string", "enum": list(NEUTRAL_ORIENTATIONS)}},
                       "required": ["tema", "orientacion"], "additionalProperties": False}

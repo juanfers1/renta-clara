@@ -237,6 +237,7 @@ function isaNext(next){
 
 const isaStateLabels={
   confirmado:'Confirmado',
+  recibido:'Recibido/Reportado',
   pendiente:'Pendiente',
   por_aclarar:'Por aclarar',
   fuera_de_alcance:'Requiere revisión',
@@ -291,15 +292,16 @@ function isaReply(question,result){
     </div>`;
 }
 
-function isaSuggestions(stage,goal,topic,simplified=false,followup=null){
+function isaSuggestions(stage,goal,topic,simplified=false,followup=null,hasGuidance=false){
   let questions=isaFollowups[topic]??(goal==='preparar'?isaStarters[stage]:[isaGoals[goal][1],isaStarters[stage][0]]);
-  if(!simplified&&['resultado','retenciones','empleadores','banco','exogena'].includes(topic)){
+  const canSimplify=!simplified&&(['resultado','retenciones','empleadores','banco','exogena'].includes(topic)||hasGuidance);
+  if(canSimplify){
     questions=[questions[0],'Explícamelo más fácil'];
   }
   if(typeof followup==='string'&&followup.trim()){
     const clean=followup.trim();
     const tail=questions.filter(item=>item!==clean);
-    questions=(!simplified&&['resultado','retenciones','empleadores','banco','exogena'].includes(topic))
+    questions=canSimplify
       ?[clean,'Explícamelo más fácil']
       :[clean,...tail].slice(0,2);
   }
@@ -327,7 +329,7 @@ function isaPanel(stage){
       <ol class="isa-thread" aria-label="Conversación con Isa">${turns.map(({question,result})=>`<li class="isa-turn">${isaReply(question,result)}</li>`).join('')}</ol>
     </div>
     <div class="isa-compose">
-      <div class="isa-suggestions" role="group" aria-label="Preguntas sugeridas">${isaSuggestions(stage,goal,turns.at(-1)?.result.topic,turns.at(-1)?.result.simplified,turns.at(-1)?.result.followup)}</div>
+      <div class="isa-suggestions" role="group" aria-label="Preguntas sugeridas">${isaSuggestions(stage,goal,turns.at(-1)?.result.topic,turns.at(-1)?.result.simplified,turns.at(-1)?.result.followup,Boolean(turns.at(-1)?.result.guidance))}</div>
       <form class="mvp-form isa-form" data-form="guide-question">
         <label class="sr-only" for="isa-question">Tu pregunta</label>
         <input id="isa-question" name="question" placeholder="Escribe tu pregunta" minlength="3" maxlength="300" required autocomplete="off" enterkeyhint="send">
@@ -357,7 +359,7 @@ function openIsa(trigger){
     const conversation=panel.querySelector('.isa-conversation');
     const suggestions=panel.querySelector('.isa-suggestions');
     if(!suggestions.childElementCount){
-      suggestions.innerHTML=isaSuggestions(Number(panel.dataset.stage),'preparar');
+      suggestions.innerHTML=isaSuggestions(Number(panel.dataset.stage),isaChat?.goal||'preparar');
       panel.querySelector('.isa-intro').hidden=false;
     }
     conversation.scrollTop=conversation.scrollHeight;
@@ -1133,6 +1135,7 @@ async function askIsa(form,question,focus){
     const result=await api('/api/cases/'+caseId+'/guide-question',{
       question,goal:chat.goal,focus,previous_topic:chat.turns.at(-1)?.result.topic,
       previous_amount:chat.turns.at(-1)?.result.amount,
+      previous_guidance:chat.turns.at(-1)?.result.guidance?.id,
     });
     if(!form.isConnected||chat!==isaChat||path()[1]!==caseId)return;
     if(JSON.stringify(result.evidence)!==annualStamp(snap.annual)||result.revision!==snap.revision){
@@ -1146,7 +1149,7 @@ async function askIsa(form,question,focus){
     const atEnd=conversation.scrollHeight-conversation.scrollTop-conversation.clientHeight<32;
     turn.innerHTML=isaReply(question,result);
     turn.classList.add('isa-arrived');
-    suggestions.innerHTML=isaSuggestions(Number(panel.dataset.stage),chat.goal,result.topic,result.simplified,result.followup);
+    suggestions.innerHTML=isaSuggestions(Number(panel.dataset.stage),chat.goal,result.topic,result.simplified,result.followup,Boolean(result.guidance));
     if(panel.open&&atEnd&&!dialog.open){
       conversation.scrollTop+=turn.getBoundingClientRect().top-conversation.getBoundingClientRect().top-12;
     }

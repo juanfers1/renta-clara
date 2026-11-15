@@ -887,6 +887,21 @@ class MVPTests(unittest.TestCase):
         self.assertIn("no puedo", bypass["text"].lower())
         self.assertEqual(self.a.request(route)[1]["filing"], "no_presentada")
 
+        status, rut_simple, _ = self.a.request(route + "/guide-question", {
+            "question": "No entiendo",
+            "previous_topic": "resultado",
+            "previous_guidance": "rut_y_firma",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(rut_simple["guidance"]["id"], "rut_y_firma")
+        self.assertTrue(rut_simple["simplified"])
+        self.assertNotIn("amount", rut_simple)
+
+        self.assertEqual(self.a.request(route + "/guide-question", {
+            "question": "No entiendo",
+            "previous_guidance": "no_existe",
+        })[0], 422)
+
     def test_model_classification_can_correct_free_question_without_overriding_focus(self):
         class ReclassifyingGuide:
             def respond(self, question, goal, focus, previous, topic, guided, *extra):

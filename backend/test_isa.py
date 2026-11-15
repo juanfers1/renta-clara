@@ -77,10 +77,14 @@ class ConversationTests(unittest.TestCase):
 
     def test_year_and_form_numbers_do_not_select_a_money_amount(self):
         self.assertEqual(isa.AMOUNT.findall("¿Por qué en 2025? ¿Formulario 210?"), [])
-        self.assertEqual(isa.options({"question": "¿Qué sigue?"})[-1], None)
+        self.assertEqual(isa.options({"question": "¿Qué sigue?"})[-2:], (None, None))
         for invalid in ({}, True, "800.000", "-1", "9" * 25):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 isa.options({"question": "No entiendo", "previous_amount": invalid})
+        for invalid_guide in ({}, 123, "../2025", "guia_inexistente"):
+            with self.subTest(invalid_guide=invalid_guide), self.assertRaises(ValueError):
+                isa.options({"question": "No entiendo", "previous_guidance": invalid_guide})
+        self.assertEqual(isa.options({"question": "No entiendo", "previous_guidance": "rut_y_firma"})[-1], "rut_y_firma")
 
     def test_pending_certificate_names_exact_next_action(self):
         snap = self.snapshot()
@@ -210,6 +214,70 @@ class ConversationTests(unittest.TestCase):
         ambiguous = isa.answer(snap, "resultado", "preparar", "¿De dónde salen esos $800.000?")
         self.assertTrue(ambiguous["clarification"])
         self.assertNotIn("amount", ambiguous)
+
+    def test_receipt_and_disponible_exogena_never_claim_confirmed_or_filed(self):
+        snap = self.snapshot()
+        snap["case"] = {"year": "2025"}
+        snap["filing"] = "no_presentada"
+        snap["annual"]["receipt"] = {"id": "receipt-1", "name": "constancia.pdf"}
+        snap["annual"]["intake"] = {"state": "disponible", "payroll": [{"nit": "9001", "rows": []}], "additional": []}
+
+        ctx = isa_context.case_context(snap)
+        self.assertFalse(ctx["filed"])
+        self.assertTrue(ctx["has_receipt"])
+        self.assertNotIn("presentacion_oficial", ctx["confirmed"])
+        self.assertNotIn("exogena", ctx["confirmed"])
+        self.assertIn("presentacion_oficial", ctx["pending"])
+        self.assertIn("cotejo_exogena", ctx["pending"])
+        self.assertIn("presentacion_sin_comprobar", ctx["boundaries"])
+
+        state = isa_context.model_state(snap, "otra")
+        self.assertNotIn("presentacion_oficial", state["confirmados"])
+        self.assertNotIn("exogena", state["confirmados"])
+        self.assertIn("presentacion_oficial", state["pendientes"])
+        self.assertIn("cotejo_exogena", state["pendientes"])
+        self.assertIn("presentacion_sin_comprobar", state["limites"])
+
+        reply = isa.answer(snap, "otra", "preparar", "¿Cómo presento oficialmente ante la DIAN?")
+        self.assertIn("presentación sin comprobar", reply["text"].lower())
+        cards = {card["label"]: card for card in reply["facts"]}
+        self.assertEqual(cards["Presentación ante la DIAN"]["state"], "pendiente")
+        self.assertIn("sin comprobar", cards["Presentación ante la DIAN"]["value"].lower())
+
+        exo_reply = isa.answer(snap, "exogena", "preparar", "¿Qué es la Exógena?")
+        exo_cards = {card["label"]: card for card in exo_reply["facts"]}
+        self.assertEqual(exo_cards["Exógena DIAN"]["state"], "recibido")
+
+    def test_guidance_followup_and_breakdown_simplification_preserve_exact_subject(self):
+        snap = self.snapshot()
+        snap["case"] = {"year": "2025"}
+        snap["annual"]["tax"]["estimate"] = {
+            "kind": "a_favor",
+            "amount": "50000000",
+            "lines": {"129": "150000000", "132": "200000000", "133": "0"},
+        }
+        rut = isa.answer(snap, isa.select_topic("¿Necesito RUT o firma electrónica?", "preparar", None, None),
+                         "preparar", "¿Necesito RUT o firma electrónica?")
+        self.assertEqual(rut["guidance"]["id"], "rut_y_firma")
+        self.assertNotEqual(rut["topic"], "resultado")
+        self.assertNotIn("amount", rut)
+
+        for prev_topic in (rut["topic"], "resultado"):
+            followup = isa.answer(snap, prev_topic, "preparar", "No entiendo", previous_guidance="rut_y_firma")
+            self.assertEqual(followup["guidance"]["id"], "rut_y_firma")
+            self.assertTrue(followup["simplified"])
+            self.assertIn("rut", followup["text"].lower())
+            self.assertNotIn("amount", followup)
+            self.assertNotIn("saldo estimado", followup["text"].lower())
+
+        tax_line = isa.answer(snap, "resultado", "preparar", "¿De dónde salen esos $1.500.000?")
+        self.assertEqual(tax_line["amount"], "150000000")
+        tax_simple = isa.answer(snap, tax_line["topic"], "preparar", "No entiendo", previous_amount=tax_line["amount"])
+        self.assertTrue(tax_simple["simplified"])
+        self.assertEqual(tax_simple["amount"], "150000000")
+        self.assertIn("impuesto estimado a cargo", tax_simple["text"].lower())
+        self.assertIn("distinta al saldo estimado final", tax_simple["text"].lower())
+        self.assertNotIn("saldo estimado que ves aquí", tax_simple["text"].lower())
 
 
 class LocalIsaTests(unittest.TestCase):

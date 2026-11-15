@@ -58,6 +58,20 @@ GUIDANCE_CASE_NOTES = {
 }
 
 
+GUIDANCE_SIMPLE_NOTES = {
+    "rut_y_firma": "En palabras simples: el RUT es tu registro de contribuyente y la firma electrónica es tu clave digital para firmar la declaración en la DIAN. Son requisitos previos de acceso; tenerlos no significa que ya presentaste la declaración.",
+    "certificado_laboral": "En palabras simples: el certificado laboral resume lo que te pagó cada empleador y lo que te retuvo en 2025. Otros descuentos o dependientes necesitan sus propios soportes y revisión.",
+    "soportes_patrimonio": "En palabras simples: para bienes y deudas vale el saldo que tenías el 31 de diciembre de 2025 con su certificado o escritura, no la suma de todos los movimientos del año.",
+    "declarar_y_pagar": "En palabras simples: declarar es enviar tu formulario si cumples un tope; pagar solo ocurre si después del cálculo te da saldo a cargo. También puede resultar saldo cero o a favor.",
+    "presentacion_oficial": "En palabras simples: aquí armas tu borrador y resumen; luego entras al portal de la DIAN según tu calendario, firmas el formulario y lo presentas oficialmente.",
+    "delegacion_contador": "En palabras simples: puedes entregarle a tu contador tus soportes ordenados y dudas, pero invitarlo en esta app no lo vuelve apoderado ni reemplaza el trámite oficial ante la DIAN.",
+    "residencia_por_aclarar": "En palabras simples: vivir fuera de Colombia no define por sí solo si eres o no residente fiscal; hay que revisar tus días y vínculos antes de confiar en este cálculo automático.",
+    "retenciones_del_ano": "En palabras simples: la retención es un adelanto de impuesto que descontó tu empleador en nómina. Sirve para restar al liquidar, pero no reemplaza presentar la declaración.",
+    "perfil_fuera_calculo": "En palabras simples: este cálculo solo cubre salarios ordinarios; si tuviste pensión, honorarios, arriendos o correcciones, la estimación requiere revisión humana.",
+    "exogena_reporte_terceros": "En palabras simples: la Exógena es lo que otros reportaron sobre ti a la DIAN. Si un dato difiere de tus certificados, pides la corrección al banco o empleador que reportó.",
+}
+
+
 def normalize(text):
     """Return lowercase ASCII alphanumeric tokens separated by single spaces."""
     cleaned = re.sub(r"[^a-z0-9]+", " ", annual.plain(text or ""))
@@ -144,6 +158,26 @@ def load_knowledge(year):
     return tuple(entries)
 
 
+def known_guidance_ids(year=None):
+    """Return the set of curated guidance IDs across supported knowledge files."""
+    if year is not None:
+        entries = load_knowledge(year)
+        return {entry["id"] for entry in entries} if entries else set()
+    ids = set()
+    for path in sorted(KNOWLEDGE_DIR.glob("20*.json")):
+        entries = load_knowledge(path.stem)
+        if entries:
+            ids.update(entry["id"] for entry in entries)
+    return ids
+
+
+def find_entry(entries, guidance_id):
+    """Return the curated knowledge entry matching an exact guidance ID."""
+    if not entries or not guidance_id:
+        return None
+    return next((entry for entry in entries if entry["id"] == guidance_id), None)
+
+
 def case_context(snap):
     """Build a structured snapshot of confirmed facts, pending items, unknowns, and blockers."""
     case = snap.get("case") or {}
@@ -163,7 +197,7 @@ def case_context(snap):
 
     confirmed, pending, unknown, boundaries = [], [], [], []
     if intake.get("state") == "disponible":
-        confirmed.append("exogena")
+        pending.append("cotejo_exogena")
         if intake.get("additional"):
             boundaries.append("otros_conceptos_exogena")
     elif intake.get("state") == "incompatible":
@@ -222,11 +256,14 @@ def case_context(snap):
         else:
             boundaries.append("diferencia_banco")
 
-    filed = bool(receipt) or filing != "no_presentada"
+    has_receipt = bool(receipt)
+    filed = filing != "no_presentada"
     if filed:
         confirmed.append("presentacion_oficial")
     else:
         pending.append("presentacion_oficial")
+        if has_receipt:
+            boundaries.append("presentacion_sin_comprobar")
 
     if tax.get("reason") and tax.get("step") == "revisar":
         boundaries.append("revisar")
@@ -248,6 +285,7 @@ def case_context(snap):
         "facts": facts,
         "bank_comparable": bool(bank_comp.get("comparable")),
         "bank_diff_nonzero": bool(bank_comp.get("comparable") and int(bank_comp.get("difference", 0)) != 0),
+        "has_receipt": has_receipt,
         "filed": filed,
         "confirmed": confirmed,
         "pending": pending,
@@ -352,7 +390,16 @@ def _profile_fact_cards(ctx):
 def fact_cards(ctx, topic, guidance_id=None):
     """Return up to 4 concise fact cards separating confirmed facts, unknowns, and pending steps."""
     exogena_card = {
-        "disponible": {"label": "Exógena DIAN", "value": f"{ctx['payroll_count']} pagador(es) laboral(es)" + (" · con otros conceptos" if ctx["has_additional_exogena"] else ""), "state": "confirmado", "source": "Excel DIAN"},
+        "disponible": {
+            "label": "Exógena DIAN",
+            "value": (
+                f"Datos de terceros: {ctx['payroll_count']} pagador(es) laboral(es)"
+                + (" · con otros conceptos" if ctx["has_additional_exogena"] else "")
+                + " · falta cotejar cifras"
+            ),
+            "state": "recibido",
+            "source": "Excel DIAN (reportado por terceros)",
+        },
         "incompatible": {"label": "Exógena DIAN", "value": "Excel de otro titular o año", "state": "por_aclarar", "source": "Excel DIAN"},
     }.get(ctx["intake_state"], {"label": "Exógena DIAN", "value": "Sin cargar (opcional al inicio)", "state": "pendiente", "source": "Excel DIAN"})
 
@@ -388,11 +435,12 @@ def fact_cards(ctx, topic, guidance_id=None):
     s_label, s_val, s_state = screen_labels[ctx["screening_status"]]
     screen_card = {"label": s_label, "value": s_val, "state": s_state, "source": "Criterios AG " + str(ctx["year"])}
 
-    filing_card = (
-        {"label": "Presentación ante la DIAN", "value": "Acuse registrado en el caso", "state": "confirmado", "source": "Acuse DIAN"}
-        if ctx["filed"]
-        else {"label": "Presentación ante la DIAN", "value": "Pendiente · no se presenta desde aquí", "state": "pendiente", "source": "Estado del trámite"}
-    )
+    if ctx["filed"]:
+        filing_card = {"label": "Presentación ante la DIAN", "value": "Presentación verificada", "state": "confirmado", "source": "Estado del trámite"}
+    elif ctx["has_receipt"]:
+        filing_card = {"label": "Presentación ante la DIAN", "value": "Constancia guardada · presentación sin comprobar", "state": "pendiente", "source": "Constancia aportada"}
+    else:
+        filing_card = {"label": "Presentación ante la DIAN", "value": "Pendiente · no se presenta desde aquí", "state": "pendiente", "source": "Estado del trámite"}
 
     pool = {"exogena": exogena_card, "certificados": cert_card, "patrimonio": patrimonio_card,
             "obligacion": screen_card, "presentacion": filing_card}
@@ -450,6 +498,8 @@ def case_status_note(ctx):
     if not ctx["has_totals"]:
         return "Todavía faltan certificados laborales por cargar o confirmar para completar la base del caso."
     if ctx["step"] == "resultado" and ctx["has_estimate"]:
+        if ctx["has_receipt"] and not ctx["filed"]:
+            return "Tu caso ya tiene un cálculo preliminar y una constancia PDF guardada, pero la presentación ante la DIAN sigue como presentación sin comprobar."
         return "Tu caso ya tiene un cálculo preliminar con certificados confirmados, aunque la presentación oficial ante la DIAN sigue pendiente."
     step_notes = {
         "contexto": "Tus certificados laborales básicos están confirmados y falta responder tu situación tributaria.",
@@ -491,7 +541,9 @@ def _patrimonio_detail(ctx):
 
 def _filing_detail(ctx):
     if ctx["filed"]:
-        return "Tu caso ya tiene un acuse de presentación registrado."
+        return "Tu caso registra una presentación verificada ante la DIAN."
+    if ctx["has_receipt"]:
+        return "Guardaste un PDF de constancia en tu caso, pero figura como presentación sin comprobar y este trámite no se radica desde aquí."
     ready = ("Ya tienes un cálculo preliminar listo para revisar, "
              if ctx["has_estimate"] else "Tu caso sigue en preparación, ")
     return ready + "y la presentación ante la DIAN continúa pendiente."
@@ -503,9 +555,10 @@ def _retentions_detail(ctx):
     return "Falta cargar o confirmar tus certificados laborales para sumar las retenciones verificadas de tu caso."
 
 
-def compose_concept_answer(entry, ctx):
+def compose_concept_answer(entry, ctx, simple=False):
     """Build Isa's plain explanation connected directly to what is confirmed or pending in the case."""
-    lead = GUIDANCE_CASE_NOTES.get(entry["id"], entry["summary"])
+    notes = GUIDANCE_SIMPLE_NOTES if simple else GUIDANCE_CASE_NOTES
+    lead = notes.get(entry["id"], entry["summary"])
     connectors = {
         "residencia_por_aclarar": _residency_detail,
         "perfil_fuera_calculo": _scope_detail,
@@ -608,10 +661,10 @@ def model_state(snap, topic, guidance_id=None):
         "perfil": ctx["profile"] if ctx["profile"] in ("one", "two", "other") else "pendiente",
         "tiene_totales": ctx["has_totals"],
         "tiene_estimacion": ctx["has_estimate"],
-        "confirmados": ctx["confirmed"][:6],
-        "pendientes": ctx["pending"][:6],
+        "confirmados": ctx["confirmed"][:8],
+        "pendientes": ctx["pending"][:10],
         "por_aclarar": ctx["unknown"][:4],
-        "limites": ctx["boundaries"][:4],
+        "limites": ctx["boundaries"][:8],
         "tema_inferido": topic,
         "guia_dian": guidance_id,
     }

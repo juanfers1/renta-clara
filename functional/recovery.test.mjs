@@ -349,6 +349,16 @@ test('Isa renders fact cards, cited DIAN sources, and escaped followup suggestio
   const chips=h.run("isaSuggestions(1,'preparar','resultado',false,'¿Qué pasa si tuve <script> pensión?')");
   assert.match(chips,/¿Qué pasa si tuve &lt;script&gt; pensión\?/);
   assert.match(chips,/Explícamelo más fácil/);
+
+  const exoHtml=h.run(`isaReply('¿Qué es la Exógena?', ${JSON.stringify({
+    topic:'exogena',
+    text:'Datos reportados por terceros.',
+    facts:[{label:'Exógena DIAN',value:'Datos de terceros',state:'recibido',source:'Excel DIAN'}],
+  })})`);
+  assert.match(exoHtml,/isa-state-recibido[\s\S]*Recibido\/Reportado/);
+
+  const conceptChips=h.run("isaSuggestions(3,'preparar','otra',false,'¿Qué diferencia hay?',true)");
+  assert.match(conceptChips,/Explícamelo más fácil/);
 });
 
 test('refreshEvidence preserves selected Isa goal while clearing turns on dirty forms',async()=>{
@@ -363,4 +373,7 @@ test('refreshEvidence preserves selected Isa goal while clearing turns on dirty 
   h.run("snap={case:{id:'first'},revision:'new',annual:{profile:'one',certificates:[]}};syncIsa()");
   assert.equal(h.run('isaChat.goal'),'contador');
   assert.equal(h.run('isaChat.turns.length'),0);
+  const panel=h.run('isaPanel(0)');
+  assert.match(panel,/<option value="contador" selected>/);
+  assert.match(panel,/¿Qué me falta para compartir el avance\?/);
 });

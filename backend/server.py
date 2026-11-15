@@ -589,15 +589,15 @@ class Handler(BaseHTTPRequestHandler):
         case = store.own_case(db, user, case_id)
         if not annual.supported(case):
             raise LookupError()
-        question, goal, focus, previous, previous_amount = isa.options(data)
+        question, goal, focus, previous, previous_amount, previous_guidance = isa.options(data)
         topic = isa.select_topic(question, goal, focus, previous, case["year"])
         snap = store.snapshot(db, user, case_id)
         guide = self.server.guide
         if not guide:
-            return (200, isa.answer(snap, topic, goal, question, previous_amount=previous_amount))
+            return (200, isa.answer(snap, topic, goal, question, previous_amount=previous_amount, previous_guidance=previous_guidance))
 
         # Release the read transaction before waiting on local inference.
-        sanitized_state = isa.isa_context.model_state(snap, topic)
+        sanitized_state = isa.isa_context.model_state(snap, topic, previous_guidance)
         db.commit()
         model = (guide.respond(question, goal, focus, previous, topic, snap["annual"], sanitized_state)
                  if isinstance(guide, isa.LocalGuide)
@@ -610,8 +610,8 @@ class Handler(BaseHTTPRequestHandler):
         if snap["revision"] != latest["revision"] or annual.evidence_stamp(snap) != annual.evidence_stamp(latest):
             return (409, {"error": "Tus soportes cambiaron. Vuelve a preguntar con los datos actualizados."})
         if model and (not focus or model[0] == focus):
-            return (200, isa.answer(latest, model[0], goal, question, model[1], previous_amount))
-        return (200, isa.answer(latest, topic, goal, question, previous_amount=previous_amount))
+            return (200, isa.answer(latest, model[0], goal, question, model[1], previous_amount, previous_guidance))
+        return (200, isa.answer(latest, topic, goal, question, previous_amount=previous_amount, previous_guidance=previous_guidance))
 
     def inspect_exogena(self, db, user, case_id, data):
         from exogena_reader import REPORT_SCHEMA

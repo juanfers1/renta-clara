@@ -169,6 +169,8 @@
 .isa-case-fact small {font-size:12px;color:var(--muted)}
 .isa-badge {display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.01em;white-space:nowrap}
 .isa-state-confirmado .isa-badge {background:#e2efd8;color:#173f3d}
+.isa-state-recibido {border-color:#c6d8dd;background:#f4f8f9}
+.isa-state-recibido .isa-badge {background:#dce9ee;color:#173f3d}
 .isa-state-pendiente .isa-badge {background:#edf1ea;color:#4a5e5a}
 .isa-state-por_aclarar {border-color:#e8cda3;background:#fffaf0}
 .isa-state-por_aclarar .isa-badge {background:#f6e1be;color:#6e4410}
