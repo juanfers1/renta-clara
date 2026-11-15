@@ -18,6 +18,46 @@ python3.12 -m venv .venv
 
 Abre [Renta Clara](http://127.0.0.1:4176/), crea una cuenta de prueba con un correo como `demo@example.test` y sigue la [guía de Mi año](docs/mi-anio.md). Usa la identificación ficticia **1000000001** y el año **2025**. Si quieres un entorno descartable, agrega `--data-dir "$(mktemp -d)"` al comando del servidor. El arranque normal guarda los expedientes en `var/renta-clara/`.
 
+### Windows con WSL 2 (paso a paso)
+
+La opción soportada hoy en Windows es **WSL 2**. Windows nativo sigue sin soporte (ver [#8](https://github.com/juanfers1/renta-clara/issues/8)).
+
+1. Instala WSL 2 con Ubuntu desde PowerShell (Administrador):
+   ```powershell
+   wsl --install -d Ubuntu
+   ```
+2. Reinicia Windows, abre Ubuntu y crea tu usuario Linux.
+3. Dentro de Ubuntu, instala herramientas base:
+   ```sh
+   sudo apt update
+   sudo apt install -y git python3.12 python3.12-venv curl
+   ```
+4. Instala Node.js 24 en WSL (con `nvm`):
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
+   . "$HOME/.nvm/nvm.sh"
+   nvm install 24
+   node -v
+   ```
+5. Clona y trabaja **dentro del sistema de archivos Linux** (`/home/<usuario>/...`), no en `/mnt/c/...`:
+   ```sh
+   cd ~
+   git clone https://github.com/juanfers1/renta-clara.git
+   cd renta-clara
+   ```
+6. Arranca la app:
+   ```sh
+   python3.12 -m venv .venv
+   .venv/bin/python -m pip install -r backend/requirements.txt
+   .venv/bin/python backend/server.py --port 4176
+   ```
+7. Verifica en [http://127.0.0.1:4176/](http://127.0.0.1:4176/) que puedas cargar un Excel y un PDF de `samples/` sin el error «no legible o no compatible».
+8. Ejecuta las suites:
+   ```sh
+   .venv/bin/python -m unittest discover -s backend -p 'test_*.py' -v
+   node --test functional/*.test.mjs prototype/*.test.mjs
+   ```
+
 ### Qué necesitas según tu equipo
 
 - **macOS y Linux:** funcionan de forma nativa. GitHub Actions ejecuta en Linux todas las pruebas unitarias y de API (salvo las dos del modo protegido).
