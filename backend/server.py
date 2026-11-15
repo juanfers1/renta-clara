@@ -593,7 +593,7 @@ class Handler(BaseHTTPRequestHandler):
         topic = isa.select_topic(question, goal, focus, previous, case["year"])
         snap = store.snapshot(db, user, case_id)
         guide = self.server.guide
-        if not guide:
+        if not guide or isa.isa_context.is_mutation_attempt(question):
             return (200, isa.answer(snap, topic, goal, question, previous_amount=previous_amount, previous_guidance=previous_guidance))
 
         # Release the read transaction before waiting on local inference.

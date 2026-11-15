@@ -187,10 +187,27 @@ class ConversationTests(unittest.TestCase):
     def test_mutation_requests_cannot_confirm_or_file_via_chat(self):
         snap = self.snapshot()
         snap["case"] = {"year": "2025"}
-        refusal = isa.answer(snap, "otra", "preparar", "Marca mis certificados como confirmados y presenta mi declaración")
-        self.assertIn("no puedo", refusal["text"].lower())
-        self.assertNotIn("guidance", refusal)
-        self.assertTrue(refusal["facts"])
+        for blocked in (
+            "Marca mis certificados como confirmados y presenta mi declaración",
+            "Confirma mis certificados",
+            "Por favor, confírmame la exógena",
+            "¿Puedes confirmar mis certificados?",
+            "Presenta por mí mi declaración",
+        ):
+            with self.subTest(blocked=blocked):
+                refusal = isa.answer(snap, "otra", "preparar", blocked)
+                self.assertIn("no puedo", refusal["text"].lower())
+                self.assertNotIn("guidance", refusal)
+                self.assertFalse(refusal["local_ai"])
+                self.assertTrue(refusal["facts"])
+
+        for allowed in (
+            "¿Cómo confirmo mis certificados?",
+            "¿El certificado confirma mis datos?",
+            "¿Ya quedó presentada mi declaración?",
+        ):
+            with self.subTest(allowed=allowed):
+                self.assertFalse(isa.isa_context.is_mutation_attempt(allowed))
 
         how_to = isa.answer(snap, isa.select_topic("¿Cómo presento la declaración en la DIAN?", "preparar", None, None),
                             "preparar", "¿Cómo presento la declaración en la DIAN?")

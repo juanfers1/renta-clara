@@ -33,9 +33,15 @@ CONCEPT_CUE = re.compile(
     r"certificado de ingresos|contador|terceros|sugerida|intereses|sanciones|"
     r"retencion en la fuente|alcance|tope|limites)\b"
 )
+MUTATION_TARGETS = (
+    r"(?:(?:mis?|los?|las?|el|la|est[eoa]s?|es[oa]s?|tod[oa]s? (?:los?|las?|mis?)) )?"
+    r"(?:certificados?|soportes?|exogena|borrador|datos?|cifras?|bienes|deudas|extractos?|patrimonio|constancia)\b"
+)
 MUTATION_INTENT = re.compile(
-    r"(?:(?:marca|marcames|da|pon|deja)(?:me|r|lo|la|los|las)? (?:como )?(?:confirmad|presentad|resuelt|aclarad|list)|"
-    r"(?:presenta|radica|firma|envia)(?:me|r|la|lo)? (?:mi |la )?(?:declaracion|formulario)|"
+    r"(?:(?:marca|marcame|marcarme|marcames|da|pon|deja)(?:me|r|lo|la|los|las)? (?:como )?(?:confirmad|presentad|resuelt|aclarad|list)|"
+    r"(?:^(?:por favor |isa )?(?:me |te pido que |quiero que |puedes |ayudame a )?|(?:y |luego |entonces ))"
+    r"(?:confirma(?:me|r|rl[oa]s?|s)?|confirmes|aprueba(?:me|r|rl[oa]s?|s)?|apruebes) " + MUTATION_TARGETS + r"|"
+    r"(?:presenta|radica|firma|envia)(?:me|r|l[oa]s?)? (?:por mi |ante la dian )*(?:mi |la |el )?(?:declaracion|formulario)|"
     r"(?:cambia|actualiza|modifica)(?:r|me)? (?:el )?estado)"
 )
 CONCEPT_TOPIC_PRIORITY = ("obligacion", "retenciones", "exogena", "banco", "resultado", "empleadores", "pendientes")
