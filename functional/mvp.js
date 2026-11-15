@@ -557,11 +557,16 @@ function signEmployer(annual,index){
 
 // Función pura: recibe las cifras transcritas (en centavos) y el contexto de Mi año.
 function signCheck(draft,annual){
-  const docs=annual.certificates.filter(doc=>doc.confirmed);
+  const confirmed=annual.certificates.filter(doc=>doc.confirmed);
+  const target=annual.profile==='two'?2:annual.profile==='one'?1:0;
+  const nits=confirmed.map(doc=>doc.confirmed.issuer_nit?.value).filter(Boolean);
+  const distinctNits=!nits.length||(nits.length===target&&new Set(nits).size===target);
+  const eligible=!annual.issue&&Boolean(annual.totals)&&target>0&&confirmed.length===target&&distinctNits;
+  const docs=eligible?confirmed:[];
   const each=keys=>docs.map(doc=>keys.every(key=>doc.confirmed[key])?keys.reduce((sum,key)=>sum+BigInt(doc.confirmed[key].value),0n):null);
   const perDoc={gross:each(['gross']),contributions:each(['health','pension']),withholding:each(['withholding'])};
   const total=list=>list.length&&list.every(value=>value!==null)?list.reduce((sum,value)=>sum+value,0n):null;
-  const estimate=annual.tax?.estimate;
+  const estimate=eligible?annual.tax?.estimate:null;
   const signed=(kind,amount)=>kind==='a_favor'?-BigInt(amount):BigInt(amount);
   const supported={gross:total(perDoc.gross),contributions:total(perDoc.contributions),withholding:total(perDoc.withholding),
     balance:estimate?signed(estimate.kind,estimate.amount):null};
@@ -659,7 +664,9 @@ function signResult(draft){
 
 function signTask(){
   const draft=syncSign();
-  if(!snap.annual.certificates.some(doc=>doc.confirmed))return `<p>Para comparar un borrador necesitas al menos un certificado laboral confirmado.</p>
+  if(snap.annual.issue)return `<p class="mvp-notice">${esc(snap.annual.issue)}</p>
+    <div class="annual-secondary">${action('Ir a mis certificados',href('mi-anio'),'primary lime')}</div>`;
+  if(!snap.annual.totals)return `<p>Para comparar un borrador necesitas completar y confirmar los certificados de tu perfil.</p>
     <div class="annual-secondary">${action('Ir a mis certificados',href('mi-anio'),'primary lime')}</div>`;
   return draft.compared?signResult(draft):signForm(draft);
 }

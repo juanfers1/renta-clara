@@ -24,10 +24,11 @@ CASE_ONLY_QUERY = re.compile(
     r"siguiente paso|saldo estimado|como se calculo|mi borrador)\b"
 )
 CONCEPT_CUE = re.compile(
-    r"\b(?:que es|que significa|que diferencia|diferencia|que pasa|como funciona|como saco|"
-    r"como obtengo|como presento|donde presento|necesito|sirve|sirven|debo declarar|si declaro|"
-    r"si tengo|si tuve|si vivi|fuera de colombia|residente fiscal|no residente|residencia|"
-    r"rut|firma electronica|calendario|plazo|presentar oficialmente|acuse|honorarios|pension|"
+    r"\b(?:que es|que significa|que diferencia|diferencia|que pasa|que debo|que situaciones|"
+    r"como funciona|como saco|como obtengo|como presento|donde presento|necesito|sirve|sirven|"
+    r"debo declarar|si declaro|si tengo|si tuve|si vivi|fuera de colombia|fuera del calculo|"
+    r"residente fiscal|no residente|residencia|rut|firma electronica|calendario|plazo|"
+    r"presentar oficialmente|antes de firmar|antes de presentar|acuse|honorarios|pension|"
     r"pensiones|arriendo|arrendamientos|patrimonio|bienes|deudas|extracto|soportes|"
     r"certificado de ingresos|contador|terceros|sugerida|intereses|sanciones|"
     r"retencion en la fuente|alcance|tope|limites)\b"
@@ -604,7 +605,7 @@ def is_concept_query(question, asked, focus, topic, guidance_match):
 def is_mutation_attempt(question):
     """Detect prompts asking Isa to confirm supports or submit the tax return via chat."""
     norm_q = normalize(question)
-    if re.match(r"^(?:como|cuando|donde|por que|que necesito|necesito|puedo)\b", norm_q):
+    if re.match(r"^(?:como|cuando|donde|por que|que (?:debo|tengo que|hay que|necesito|reviso|pasa)|debo|necesito|puedo)\b", norm_q):
         return False
     return bool(MUTATION_INTENT.search(norm_q))
 

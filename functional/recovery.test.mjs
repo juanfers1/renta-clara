@@ -377,3 +377,28 @@ test('refreshEvidence preserves selected Isa goal while clearing turns on dirty 
   assert.match(panel,/<option value="contador" selected>/);
   assert.match(panel,/¿Qué me falta para compartir el avance\?/);
 });
+
+test('signCheck and signTask refuse to confirm incomplete or duplicate certificates when server withholds totals',()=>{
+  const h=harness(async()=>response(200,{}));
+  const draft="{values:{gross:'7000000000',contributions:'560000000',withholding:'120000000',balance:'120000000',balance_kind:'a_favor'},facts:[],compared:true}";
+  const incomplete="{profile:'two',totals:null,issue:null,certificates:[{id:'c1',kind:'employment_first',confirmed:{issuer_nit:{value:'9001'},gross:{value:'7000000000'},health:{value:'280000000'},pension:{value:'280000000'},withholding:{value:'120000000'}}}]}";
+  const incompleteRes=h.run(`signCheck(${draft}, ${incomplete})`);
+  assert.equal(incompleteRes.counts.coincide,0);
+  assert.equal(incompleteRes.counts.sin_soporte,4);
+  assert.equal(incompleteRes.message,'');
+
+  const duplicate="{profile:'one',totals:null,issue:'Hay dos certificados cargados. Revisa cuántas empresas te pagaron durante el año.',certificates:[{id:'c1',kind:'employment_first',confirmed:{issuer_nit:{value:'9001'},gross:{value:'3500000000'},health:{value:'140000000'},pension:{value:'140000000'},withholding:{value:'60000000'}}},{id:'c2',kind:'employment_second',confirmed:{issuer_nit:{value:'9001'},gross:{value:'3500000000'},health:{value:'140000000'},pension:{value:'140000000'},withholding:{value:'60000000'}}}]}";
+  const dupRes=h.run(`signCheck(${draft}, ${duplicate})`);
+  assert.equal(dupRes.counts.coincide,0);
+  assert.equal(dupRes.message,'');
+
+  h.run(`snap={case:{id:'example',year:'2025'},annual:${duplicate}};syncSign().compared=true;`);
+  const taskHtml=h.run('signTask()');
+  assert.match(taskHtml,/Hay dos certificados cargados/);
+  assert.doesNotMatch(taskHtml,/las cifras que revisé coinciden/);
+
+  const valid="{profile:'one',totals:{wages:'7000000000',withholding:'120000000'},issue:null,tax:{estimate:{kind:'a_favor',amount:'120000000'}},certificates:[{id:'c1',kind:'employment_first',confirmed:{issuer_nit:{value:'9001'},gross:{value:'7000000000'},health:{value:'280000000'},pension:{value:'280000000'},withholding:{value:'120000000'}}}]}";
+  const validRes=h.run(`signCheck(${draft}, ${valid})`);
+  assert.equal(validRes.counts.coincide,4);
+  assert.match(validRes.message,/las cifras que revisé coinciden/);
+});

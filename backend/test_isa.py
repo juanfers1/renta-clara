@@ -279,6 +279,30 @@ class ConversationTests(unittest.TestCase):
         self.assertIn("distinta al saldo estimado final", tax_simple["text"].lower())
         self.assertNotIn("saldo estimado que ves aquí", tax_simple["text"].lower())
 
+        named_tax = isa.answer(snap, isa.select_topic("¿De dónde sale el impuesto de $1.500.000?", "preparar", None, None),
+                               "preparar", "¿De dónde sale el impuesto de $1.500.000?")
+        self.assertEqual(named_tax["topic"], "resultado")
+        self.assertEqual(named_tax["amount"], "150000000")
+        self.assertIn("impuesto estimado a cargo", named_tax["text"].lower())
+        self.assertFalse(named_tax.get("clarification"))
+
+        before_sign_q = "¿Qué debo revisar antes de firmar la declaración?"
+        before_sign = isa.answer(snap, isa.select_topic(before_sign_q, "preparar", None, None), "preparar", before_sign_q)
+        self.assertEqual(before_sign["guidance"]["id"], "presentacion_oficial")
+        self.assertNotIn("no puedo", before_sign["text"].lower())
+        self.assertNotIn("amount", before_sign)
+
+        pending_snap = self.snapshot()
+        pending_snap["case"] = {"year": "2025"}
+        pending_snap["annual"]["totals"] = None
+        pending_snap["annual"]["tax"].update(step="certificados", estimate=None)
+        pending_snap["annual"]["certificates"].pop()
+        pending_q = isa_context.select_followup(isa_context.case_context(pending_snap), None)
+        self.assertEqual(isa.select_topic(pending_q, "preparar", None, None), "pendientes")
+        pending_reply = isa.answer(pending_snap, isa.select_topic(pending_q, "preparar", None, None), "preparar", pending_q)
+        self.assertEqual(pending_reply["next"], {"action": "certificate", "kind": "employment_second", "label": "Cargar el segundo certificado"})
+        self.assertIn("segundo empleo", pending_reply["text"])
+
 
 class LocalIsaTests(unittest.TestCase):
     def test_only_current_question_and_minimal_context_are_sent(self):

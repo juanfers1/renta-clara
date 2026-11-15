@@ -121,7 +121,7 @@ def answer(snap, topic, goal, question, orientation=None, previous_amount=None, 
         asked = {previous_amount}
     breakdown_item = None
     ambiguous_with_breakdown = False
-    if topic == "resultado" and contextual and asked and result.get("amount") not in asked:
+    if topic == "resultado" and asked and result.get("amount") not in asked:
         breakdown_other = [
             item for item in result.get("breakdown", [])
             if item.get("amount") in asked and "Retenciones" not in item.get("label", "")
@@ -131,9 +131,17 @@ def answer(snap, topic, goal, question, orientation=None, previous_amount=None, 
             any(source["amount"] in asked for source in retentions.get("sources", []))
             or retentions.get("amount") in asked
         )
+        plain_q = annual.plain(question)
+        named_breakdown = [
+            item for item in breakdown_other
+            if (("impuesto" in item.get("label", "").lower() and "impuesto" in plain_q)
+                or ("anticipo" in item.get("label", "").lower() and "anticipo" in plain_q))
+        ]
         if retentions_hit and not breakdown_other:
             topic, result = "retenciones", retentions
             orientation = None
+        elif retentions_hit and len(named_breakdown) == 1 and "retenc" not in plain_q:
+            breakdown_item = named_breakdown[0]
         elif retentions_hit and breakdown_other:
             ambiguous_with_breakdown = True
         elif not retentions_hit and len(breakdown_other) == 1:
