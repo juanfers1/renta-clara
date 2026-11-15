@@ -187,10 +187,27 @@ class ConversationTests(unittest.TestCase):
     def test_mutation_requests_cannot_confirm_or_file_via_chat(self):
         snap = self.snapshot()
         snap["case"] = {"year": "2025"}
-        refusal = isa.answer(snap, "otra", "preparar", "Marca mis certificados como confirmados y presenta mi declaración")
-        self.assertIn("no puedo", refusal["text"].lower())
-        self.assertNotIn("guidance", refusal)
-        self.assertTrue(refusal["facts"])
+        for blocked in (
+            "Marca mis certificados como confirmados y presenta mi declaración",
+            "Confirma mis certificados",
+            "Por favor, confírmame la exógena",
+            "¿Puedes confirmar mis certificados?",
+            "Presenta por mí mi declaración",
+        ):
+            with self.subTest(blocked=blocked):
+                refusal = isa.answer(snap, "otra", "preparar", blocked)
+                self.assertIn("no puedo", refusal["text"].lower())
+                self.assertNotIn("guidance", refusal)
+                self.assertFalse(refusal["local_ai"])
+                self.assertTrue(refusal["facts"])
+
+        for allowed in (
+            "¿Cómo confirmo mis certificados?",
+            "¿El certificado confirma mis datos?",
+            "¿Ya quedó presentada mi declaración?",
+        ):
+            with self.subTest(allowed=allowed):
+                self.assertFalse(isa.isa_context.is_mutation_attempt(allowed))
 
         how_to = isa.answer(snap, isa.select_topic("¿Cómo presento la declaración en la DIAN?", "preparar", None, None),
                             "preparar", "¿Cómo presento la declaración en la DIAN?")
@@ -352,3 +369,54 @@ class LocalIsaTests(unittest.TestCase):
         self.assertIn("por_aclarar", payload)
         for private in ("Nombre Secreto", "contacto@example.test", "5.000.000"):
             self.assertNotIn(private, payload)
+
+    def test_exogena_preview_handles_dian_concept_suffix(self):
+        report = {
+            "id": "rep-1",
+            "extracted": {
+                "anio": "2025",
+                "titular_coincide": True,
+                "registros": [
+                    {"detalle": "Pagos por salarios (Concepto: 2276)", "valor": "12000000",
+                     "reportante_nit": "900000011", "reportante": "Bosque Ejemplo SAS",
+                     "fuente": {"fila": 16, "valor": "F16"}},
+                    {"detalle": "Saldo cuentas bancarias (Titular Principal)", "valor": "500000",
+                     "reportante_nit": "900000001", "reportante": "Banco Ejemplo",
+                     "fuente": {"fila": 17, "valor": "F17"}},
+                ],
+            },
+        }
+        preview = annual.exogena_preview({"year": "2025"}, report)
+        self.assertEqual(preview["state"], "disponible")
+        self.assertEqual(preview["payroll"][0]["rows"][0]["cents"], "1200000000")
+        self.assertEqual(preview["bank_rows"], 1)
+
+    def test_pendientes_and_status_note_explain_unknown_contexto_answers(self):
+        snap = {
+            "revision": "rev-unknown",
+            "case": {"year": "2025"},
+            "exogena_comparison": {"comparable": False},
+            "annual": {
+                "profile": "one",
+                "intake": {"state": "pendiente", "payroll": [], "additional": []},
+                "certificates": [{"id": "d1", "revision_id": 1, "kind": "employment_first", "confirmed": {"wages": {"value": "1000", "page": 1}, "withholding": {"value": "0", "page": 1}, "gross": {"value": "1000", "page": 1}}}],
+                "totals": {"wages": "1000", "withholding": "0"},
+                "issue": None,
+                "tax_revision": 1,
+                "receipt": None,
+                "tax": {
+                    "step": "revisar",
+                    "reason": "Confirma tu residencia fiscal.",
+                    "facts": {"resident": "unknown", "iva": "unknown", "first": "unknown", "other": "unknown"},
+                    "screening": {"status": "pendiente", "criteria": []},
+                    "estimate": None,
+                    "guidance": [{"key": "resident", "kind": "por_confirmar"}],
+                },
+            },
+            "filing": "no_presentada",
+        }
+        ctx = isa_context.case_context(snap)
+        self.assertIn("«No sé»", isa_context.case_status_note(ctx))
+        reply = annual.answer(snap, "pendientes")
+        self.assertIn("«No sé»", reply["text"])
+        self.assertIn("Mi año", reply["text"])

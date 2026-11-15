@@ -50,11 +50,16 @@ class ExtractionError(ValueError):
 
 
 def cents(value):
+    """Normalize a COP amount in Colombian or unambiguous Anglo bank notation to stringified cents."""
     value = str(value).strip().replace("$", "").replace("COP", "").replace(" ", "")
-    if not re.fullmatch(r"(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?", value):
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d{1,2}", value):
+        canonical = value.replace(",", "")
+    elif re.fullmatch(r"(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?", value):
+        canonical = value.replace(".", "").replace(",", ".")
+    else:
         raise ValueError("Usa formato colombiano: 42.850.000,00; no separadores ambiguos.")
     try:
-        number = Decimal(value.replace(".", "").replace(",", ".")) * 100
+        number = Decimal(canonical) * 100
         if number > Decimal("999999999999999999999"):
             raise ValueError("Importe fuera del alcance.")
         return str(int(number))
@@ -101,9 +106,31 @@ def normalize(key, value):
     return value
 
 
-def extract(path, image_dir, employment=False, render_only=False):
-    import pdfplumber
+# Casillas del Formulario 210 (DIAN Res. 000044 de 2024 / Res. Única 000227 de 2025, arts. 1.2.2.12–1.2.2.13; instructivo 2026).
+# Las coordenadas (y_top, x1_anchor) corresponden al formato Carta estándar MUISCA (612x792 pt).
+F210_CELLS = {
+    "29": ("assets", 192.2, 252.0),
+    "30": ("debts", 192.2, 411.0),
+    "31": ("net_worth", 192.2, 590.0),
+    "32": ("gross", 216.2, 230.0),
+    "43": ("honorarios", 216.2, 350.0),
+    "58": ("capital", 216.2, 470.0),
+    "74": ("non_labor", 216.2, 590.0),
+    "33": ("contributions", 240.2, 230.0),
+    "77": ("non_labor_costs", 252.2, 590.0),
+    "129": ("tax", 576.2, 590.0),
+    "131": ("prior_refund", 600.2, 590.0),
+    "132": ("withholding", 612.2, 590.0),
+    "133": ("advance", 624.2, 590.0),
+    "136": ("balance_due", 648.2, 451.0),
+    "137": ("balance_favor", 648.2, 590.0),
+}
+
+
+def _validate_safe_pdf(path):
+    """Reject encrypted, oversized, and active-content PDFs before parsing."""
     from pypdf import PdfReader
+
     reader = PdfReader(path, strict=True)
     if reader.is_encrypted:
         raise ExtractionError("PDF cifrado o con restricciones: este prototipo no puede procesarlo. Si tienes autorización, usa una copia sin protección.")
@@ -112,6 +139,12 @@ def extract(path, image_dir, employment=False, render_only=False):
     # Narrow upload scope; not an antimalware certification.
     forbidden = {"/JS", "/JavaScript", "/OpenAction", "/AA", "/EmbeddedFiles", "/Launch", "/URI", "/SubmitForm", "/GoToR", "/GoToE", "/RichMedia", "/XFA"}
     visited = set()
+
+    def _safe_open_action(value):
+        if hasattr(value, "get_object"):
+            value = value.get_object()
+        return isinstance(value, (list, tuple))
+
     def active(obj, depth=0):
         if hasattr(obj, "get_object"):
             obj = obj.get_object()
@@ -124,14 +157,101 @@ def extract(path, image_dir, employment=False, render_only=False):
             raise ExtractionError("PDF demasiado complejo para inspeccionar sus acciones. Usa otra copia.")
         visited.add(marker)
         if isinstance(obj, dict):
-            if any(k in obj for k in forbidden) or str(obj.get("/S", "")) in forbidden:
+            if str(obj.get("/S", "")) in forbidden:
                 return True
+            for key, value in obj.items():
+                if key in forbidden and not (key == "/OpenAction" and _safe_open_action(value)):
+                    return True
             return any(active(v, depth + 1) for v in obj.values())
         if isinstance(obj, (list, tuple)):
             return any(active(v, depth + 1) for v in obj)
         return False
+
     if active(reader.trailer["/Root"]):
         raise ExtractionError("PDF con acciones o adjuntos no admitidos.")
+    return reader
+
+
+def _muisca_cell_cents(token):
+    token = token.strip()
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+", token) or re.fullmatch(r"\d{1,3}(?:\.\d{3})+", token) or re.fullmatch(r"\d{1,12}", token):
+        return str(int(re.sub(r"[,.]", "", token)) * 100)
+    return None
+
+
+def extract_f210_preliminar(path):
+    """Statelessly read standard DIAN Formulario 210 (612x792 MUISCA) casillas without guessing unfamiliar layouts."""
+    import pdfplumber
+
+    _validate_safe_pdf(path)
+    with pdfplumber.open(path) as pdf:
+        page = pdf.pages[0]
+        try:
+            if page.width > 2000 or page.height > 2000:
+                raise ExtractionError("Dimensiones de página fuera del alcance.")
+            text = page.extract_text() or ""
+            if len(text) > 30000:
+                raise ExtractionError("PDF demasiado complejo para inspeccionar.")
+            if abs(page.width - 612) > 2 or abs(page.height - 792) > 2:
+                return {"state": "requiere_manual", "values": {}, "casillas": {},
+                        "notice": "El PDF no tiene el formato estándar Carta MUISCA (612×792) del Formulario 210. Escribe las cifras a mano."}
+            words = page.extract_words() or []
+        finally:
+            page.close()
+
+    def _band_digits(top_min, top_max, x0_min, x0_max):
+        tokens = sorted((w for w in words if top_min <= w["top"] <= top_max and x0_min <= w["x0"] <= x0_max and re.fullmatch(r"\d+", w["text"])), key=lambda w: w["x0"])
+        return "".join(w["text"] for w in tokens)
+
+    is_muisca = any(w["text"] == "PRIVADA" and 25 <= w["top"] <= 48 for w in words) or (
+        "espacio reservado para la dian" in text.lower() or "impuesto de ganancias ocasionales" in text.lower()
+    )
+    if not is_muisca:
+        return {"state": "requiere_manual", "values": {}, "casillas": {},
+                "notice": "No confirmamos el encabezado MUISCA del Formulario 210 en este PDF. Escribe las cifras a mano."}
+
+    casillas = {}
+    values = {}
+    for casilla, (key, y_top, x1_anchor) in F210_CELLS.items():
+        candidates = [
+            w for w in words
+            if abs(w["top"] - y_top) <= 4.5 and (x1_anchor - 75) <= w["x1"] <= (x1_anchor + 8)
+            and _muisca_cell_cents(w["text"]) is not None
+        ]
+        if len(candidates) == 1:
+            amount = _muisca_cell_cents(candidates[0]["text"])
+            casillas[casilla] = amount
+            if key not in ("net_worth", "honorarios", "capital", "tax", "advance", "balance_due", "balance_favor"):
+                values[key] = amount
+
+    due, favor = casillas.get("136"), casillas.get("137")
+    if due is not None and favor is not None:
+        if int(favor) > 0 and int(due) == 0:
+            values["balance_kind"], values["balance"] = "a_favor", favor
+        else:
+            values["balance_kind"], values["balance"] = "a_pagar", due
+
+    if sum(k in values for k in ("gross", "withholding", "balance")) < 2:
+        return {"state": "requiere_manual", "values": {}, "casillas": {},
+                "notice": "No pudimos ubicar con certeza las casillas del Formulario 210 en esta copia. Escribe las cifras a mano."}
+
+    year_raw = _band_digits(55, 73, 60, 114)
+    form_candidates = [w["text"] for w in words if 65 <= w["top"] <= 83 and 450 <= w["x0"] <= 585 and re.fullmatch(r"\d{10,18}", w["text"])]
+    identity_raw = _band_digits(162, 179, 80, 194)
+    return {
+        "state": "datos_extraidos",
+        "anio": year_raw if re.fullmatch(r"20\d{2}", year_raw) else None,
+        "formulario": form_candidates[0] if len(form_candidates) == 1 else None,
+        "identificacion": identity_raw if re.fullmatch(r"\d{5,15}", identity_raw) else None,
+        "casillas": casillas,
+        "values": values,
+        "notice": "Cifras leídas del PDF del Formulario 210 en memoria (no se guardaron en el caso).",
+    }
+
+
+def extract(path, image_dir, employment=False, render_only=False):
+    import pdfplumber
+    _validate_safe_pdf(path)
     labels = {} if render_only else ({**EMPLOYMENT_LABELS, **EMPLOYMENT_TAX_LABELS} if employment else {**LABELS, ISSUER_FIELD: ISSUER_LABEL})
     fields = {key: [] for key in labels}
     pages = []
@@ -215,8 +335,11 @@ if __name__ == "__main__":
         if sys.platform.startswith("linux"):
             resource.setrlimit(resource.RLIMIT_AS, (768 * 1024 * 1024, 768 * 1024 * 1024))
         mode = sys.argv[3:]
-        result = extract(Path(sys.argv[1]), Path(sys.argv[2]), employment=mode == ["employment"],
-                         render_only=mode == ["receipt"])
+        if mode == ["f210"]:
+            result = extract_f210_preliminar(Path(sys.argv[1]))
+        else:
+            result = extract(Path(sys.argv[1]), Path(sys.argv[2]), employment=mode == ["employment"],
+                             render_only=mode == ["receipt"])
         print(json.dumps(result))
     except Exception as error:
         message = str(error) if type(error) is ExtractionError else "PDF no legible o no compatible. Prueba otra copia."

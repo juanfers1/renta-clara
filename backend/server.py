@@ -12,6 +12,7 @@ import signal
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import ExitStack, nullcontext
@@ -34,6 +35,20 @@ AUTH_WINDOW = 900
 AUTH_IDENTITY_LIMIT = 10
 AUTH_GLOBAL_LIMIT = 300
 AUTH_LOGIN = "/api/auth/login"
+
+
+def _decode_pdf_payload(data):
+    """Validate and decode a base64 PDF request body without touching disk."""
+    name = str(data.get("name", ""))
+    if not name.lower().endswith(".pdf") or not 1 <= len(name) <= 150 or any(ord(c) < 32 for c in name):
+        raise ValueError("Solo archivos PDF, con nombre de hasta 150 caracteres.")
+    try:
+        raw = base64.b64decode(data.get("base64", ""), validate=True)
+    except Exception:
+        raise ValueError("Archivo no válido.")
+    if not raw.startswith(b"%PDF-") or not 0 < len(raw) <= MAX_FILE:
+        raise ValueError("Solo PDF válido de hasta 10 MiB.")
+    return name, raw
 
 
 class RateLimited(Exception):
@@ -457,7 +472,7 @@ class Handler(BaseHTTPRequestHandler):
                 store.audit(db, user, "caso_creado", case_id, case_id)
                 return (201, {"id": case_id})
             return (200, {"cases": store.list_cases(db, user)})
-        match = re.fullmatch(r"/api/cases/([a-f0-9]{32})(?:/(upload|exogena|exogena-confirm|exogena-delete|annual-profile|annual-answers|annual-report|annual-package|notes|report|package|access|reviews|erase|access/[a-f0-9]{32}/revoke))?", path)
+        match = re.fullmatch(r"/api/cases/([a-f0-9]{32})(?:/(upload|inspect-f210|exogena|exogena-confirm|exogena-delete|annual-profile|annual-answers|annual-report|annual-package|notes|report|package|access|reviews|erase|access/[a-f0-9]{32}/revoke))?", path)
         if match:
             case_id, action = match.groups()
             case, role, _ = store.read_case(db, user, case_id)
@@ -503,6 +518,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.upload(db, user, case_id, data)
             if action == "exogena" and writing:
                 return self.inspect_exogena(db, user, case_id, data)
+            if action == "inspect-f210" and writing:
+                return self.inspect_f210(db, user, case_id, data)
             if action == "exogena-confirm" and writing:
                 return (200, store.confirm_exogena(db, user, case_id, data))
             if action == "exogena-delete" and writing:
@@ -593,7 +610,7 @@ class Handler(BaseHTTPRequestHandler):
         topic = isa.select_topic(question, goal, focus, previous, case["year"])
         snap = store.snapshot(db, user, case_id)
         guide = self.server.guide
-        if not guide:
+        if not guide or isa.isa_context.is_mutation_attempt(question):
             return (200, isa.answer(snap, topic, goal, question, previous_amount=previous_amount, previous_guidance=previous_guidance))
 
         # Release the read transaction before waiting on local inference.
@@ -675,20 +692,44 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             workers.release()
 
+    def inspect_f210(self, db, user, case_id, data):
+        """Statelessly extract casillas from a draft DIAN Form 210 PDF without storing it."""
+        case = self.server.store.own_case(db, user, case_id)
+        _, raw = _decode_pdf_payload(data)
+        if not workers.acquire(blocking=False):
+            raise ValueError("Hay dos archivos en proceso. Intenta de nuevo en un momento.")
+        try:
+            if self.server.processor:
+                parsed = self.server.processor.run("f210", raw)
+            else:
+                with tempfile.TemporaryDirectory() as directory:
+                    original = Path(directory) / "f210.pdf"
+                    original.write_bytes(raw)
+                    result = subprocess.run(
+                        [sys.executable, str(ROOT / "backend/extraction.py"), str(original), directory, "f210"],
+                        capture_output=True, timeout=30,
+                    )
+                    parsed = json.loads(result.stdout)
+                    if result.returncode or "error" in parsed:
+                        raise ValueError(parsed.get("error", "No pudimos leer este Formulario 210."))
+            identity = parsed.pop("identificacion", None)
+            parsed["titular_coincide"] = None if identity is None else identity == case["identity"]
+            parsed["anio_coincide"] = None if parsed.get("anio") is None else parsed["anio"] == case["year"]
+            parsed["saved"] = False
+            self.require(db, True)
+            self.server.store.own_case(db, user, case_id)
+            return (200, parsed)
+        except (subprocess.TimeoutExpired, json.JSONDecodeError):
+            raise ValueError("No pudimos procesar el PDF del Formulario 210. Escribe las cifras a mano.") from None
+        finally:
+            workers.release()
+
     def upload(self, db, user, case_id, data):
         kind = data.get("kind")
         employment = kind in EMPLOYMENT_KINDS
         if kind not in ("draft", "bank", *ANNUAL_PRIVATE_KINDS):
             raise ValueError("Selecciona un soporte admitido.")
-        name = str(data.get("name", ""))
-        if not name.lower().endswith(".pdf") or not 1 <= len(name) <= 150 or any(ord(c) < 32 for c in name):
-            raise ValueError("Solo archivos PDF, con nombre de hasta 150 caracteres.")
-        try:
-            raw = base64.b64decode(data.get("base64", ""), validate=True)
-        except Exception:
-            raise ValueError("Archivo no válido.")
-        if not raw.startswith(b"%PDF-") or not 0 < len(raw) <= MAX_FILE:
-            raise ValueError("Solo PDF válido de hasta 10 MiB.")
+        name, raw = _decode_pdf_payload(data)
         sha = hashlib.sha256(raw).hexdigest()
         def same_version(row):
             return row and row["sha"] == sha and (not employment or json.loads(row["extracted"]).get("esquema_laboral") == EMPLOYMENT_SCHEMA)

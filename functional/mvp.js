@@ -388,7 +388,14 @@ function annualIntake(){
       <button type="submit" class="button primary lime">Revisar mi Excel</button>
     </form>
     <div class="annual-secondary"><a class="mvp-link" href="${href('mi-anio/perfil')}">Continuar sin el Excel</a>
-      <a class="mvp-link" href="${annualDian}preparese-para-la-declaracion/" target="_blank" rel="noopener noreferrer">Cómo conseguirlo</a></div>`;
+      <a class="mvp-link" href="${annualDian}preparese-para-la-declaracion/" target="_blank" rel="noopener noreferrer">Cómo conseguirlo</a></div>
+    <details class="mvp-audit"><summary>Dónde y cómo descargar tu Excel en la DIAN</summary>
+      <ol class="annual-how">
+        <li>Ingresa al portal transaccional de la <strong>DIAN</strong> (Usuario registrado) con tu documento y contraseña.</li>
+        <li>Abre <strong>Consultar información exógena</strong> (o Información reportada por terceros) y selecciona el año gravable ${esc(snap.case.year)}.</li>
+        <li>Descarga el <strong>Excel original (.xlsx)</strong> y súbelo aquí tal como baja de la DIAN, sin editar ni eliminar encabezados.</li>
+      </ol>
+    </details>`;
 }
 
 function annualProfile(){
@@ -448,16 +455,17 @@ function annualResult(totals){
 
 const taxGroups={
   contexto:{
-    title:'Cuéntanos sobre tu situación', hint:'Si tienes dudas, elige «No sé». Te diremos qué revisar.',
+    title:'Cuéntanos sobre tu situación', hint:'Si tienes dudas en alguna pregunta, elige «No sé»: al guardar te mostraremos dónde consultar ese dato para completar el flujo.',
     fields:[
-      ['resident','¿Tu residencia fiscal en 2025 era Colombia?'],
-      ['iva','¿Eras responsable de IVA al 31 de diciembre?','Puedes revisar las responsabilidades que aparecen en tu RUT.'],
-      ['first','¿Esta sería tu primera declaración de renta?'],
-      ['other','¿Tuviste otras situaciones que debamos revisar?','Por ejemplo, cesantías, intereses del banco, otros ingresos, régimen SIMPLE, dependientes, deducciones, aportes voluntarios o descuentos.'],
+      ['resident','¿Tu residencia fiscal en 2025 era Colombia?','Aplica en general si estuviste más de 183 días en Colombia o tienes aquí tu vínculo familiar o económico principal (art. 10 E.T.).'],
+      ['iva','¿Eras responsable de IVA al 31 de diciembre?','Descarga copia de tu RUT en el portal de la DIAN y revisa la casilla 53 (Responsabilidades): el código 48 indica responsable de IVA y el 49 no responsable.'],
+      ['first','¿Esta sería tu primera declaración de renta?','Consulta en el portal de la DIAN (Diligenciar y presentar / Consultar declaraciones) o mira en tu Exógena si aparece saldo a favor o patrimonio de un año previo.'],
+      ['other','¿Tuviste otras situaciones que debamos revisar?','Por ejemplo, cesantías, intereses del banco, otros ingresos, régimen SIMPLE, dependientes, deducciones, aportes voluntarios o descuentos. Puedes revisarlo en tu Exógena o extractos bancarios.'],
     ],
   },
   bienes:{
     title:'Tus bienes y deudas al cierre del año',hint:'Usa los totales al 31 de diciembre de 2025. Escribe 0 si confirmaste que no había un valor, o deja el campo vacío si te falta el dato.',
+    guide:'Descarga el <strong>certificado tributario (para declaración de renta 2025)</strong> o el <strong>extracto de diciembre de 2025</strong> de cada banco, billetera digital, crédito o fondo donde tuviste cuentas o deudas.',
     fields:[
       ['assets','Total de tus bienes y saldos en pesos','Incluye tus bienes y lo que tenías en tus cuentas, antes de descontar deudas.'],
       ['debts','Total de tus deudas en pesos','Usa el saldo pendiente de tus obligaciones al cierre del año.'],
@@ -465,6 +473,7 @@ const taxGroups={
   },
   movimientos:{
     title:'Faltan algunos totales del año',hint:'Busca los totales de 2025 en tus extractos o certificados. Si te falta un dato, déjalo vacío y guarda lo que tengas.',
+    guide:'Revisa el <strong>certificado tributario 2025</strong> o los <strong>extractos del año</strong> de tus cuentas y tarjetas en cada banco o billetera digital. Para compras también puedes mirar tus <strong>facturas electrónicas recibidas</strong> en la DIAN.',
     fields:[
       ['card','Consumos con tarjeta de crédito en pesos'],
       ['spend','Total de compras y consumos en pesos'],
@@ -473,16 +482,26 @@ const taxGroups={
   },
 };
 
+function annualSourceGuide(group){
+  const config=taxGroups[group];
+  if(!config.guide)return '';
+  const hasExogena=snap?.annual?.intake?.state==='disponible';
+  const exoTip=hasExogena?' Como ya subiste tu <strong>Excel de Exógena</strong>, puedes revisar allí los saldos o movimientos reportados como referencia inicial, confirmándolos con tus extractos.':'';
+  return `<details class="mvp-audit"><summary>Dónde consultar estos datos</summary><p>${config.guide}${exoTip}</p></details>`;
+}
+
 function annualTaxForm(group,tax){
   const config=taxGroups[group], facts=tax.facts;
-  return `<p>${config.hint}</p><form class="mvp-form annual-tax-form" data-form="annual-tax" data-group="${group}">
+  const missing=(snap?.annual?.tax_revision>0&&tax.step===group)?(tax.guidance??[]).filter(item=>item.route===group):[];
+  const reminder=missing.length?`<div class="mvp-notice" role="status">${missing.map(item=>`<strong>${esc(item.title)}</strong>${esc(item.where)} ${esc(item.action)}`).join('')}</div>`:'';
+  return `<p>${config.hint}</p>${reminder}<form class="mvp-form annual-tax-form" data-form="annual-tax" data-group="${group}">
     ${config.fields.map(([key,label,hint])=>group==='contexto'?
       `<fieldset class="annual-choice"><legend>${label}${hint?`<small>${hint}</small>`:''}</legend>
         <div class="annual-choice-options">${[['yes','Sí'],['no','No'],['unknown','No sé']].map(([value,name])=>
           `<label class="checkbox-label"><input type="radio" name="${key}" value="${value}" required ${facts[key]===value?'checked':''}><span>${name}</span></label>`).join('')}</div></fieldset>`:
       `<label>${label}${hint?`<small>${hint}</small>`:''}
         <input name="${key}" inputmode="decimal" value="${facts[key]==null?'':esc(money(facts[key]).replace(/^\$ /,''))}" maxlength="32" placeholder="En pesos"></label>`).join('')}
-    <button class="button primary lime" type="submit">Guardar y seguir</button></form>`;
+    <button class="button primary lime" type="submit">Guardar y seguir</button></form>${annualSourceGuide(group)}`;
 }
 
 function annualTaxDownload(){
@@ -491,15 +510,16 @@ function annualTaxDownload(){
     <p class="mvp-status">${hasCertificates?'Incluye el resumen y tus certificados laborales confirmados.':'Incluye el resumen de los datos identificados en el Excel.'} Tú decides con quién compartirlo.</p>`;
 }
 
-function annualNextSteps(receipt){
+function annualNextSteps(receipt, secondaryAction=false){
   const hasCertificates=snap.annual.certificates.some(doc=>doc.confirmed);
+  const downloadClass=secondaryAction?'button secondary':'button primary lime';
   return `<section class="annual-next" aria-labelledby="annual-next-title">
     <h3 id="annual-next-title">¿Qué sigue?</h3>
     <p>Renta Clara te ayuda a preparar y entender. La declaración se presenta en la DIAN. Tu avance queda guardado en este caso.</p>
     <ul>
       <li><div><strong>Descarga tu resumen</strong>
         <span>${hasCertificates?'Incluye el resumen y tus certificados laborales confirmados.':'Incluye el resumen de los datos identificados en el Excel.'} Te sirve para diligenciar o para llevarlo a tu contador. Tú decides con quién compartirlo.</span></div>
-        <a class="button primary lime" href="/api/cases/${snap.case.id}/annual-package" download>Descargar resumen con soportes</a></li>
+        <a class="${downloadClass}" href="/api/cases/${snap.case.id}/annual-package" download>Descargar resumen con soportes</a></li>
       <li><div><strong>¿Te la preparó otra persona?</strong>
         <span>Compara el borrador con tus certificados antes de firmar y llévate las preguntas listas.</span></div>
         <a class="button secondary" href="${href('mi-anio/antes-de-firmar')}">Revisar un borrador</a></li>
@@ -523,6 +543,13 @@ const signLines=[
   ['withholding','132','Retenciones que te descontaron','El impuesto que tus empleadores ya le adelantaron a la DIAN por ti. Se resta del impuesto.'],
   ['balance',null,'Saldo final de la declaración','Lo que queda por pagar o a tu favor después de restar las retenciones.'],
 ];
+const signOptionalLines=[
+  ['assets','29','Total patrimonio bruto','Bienes, cuentas bancarias e inversiones al cierre del año.'],
+  ['debts','30','Deudas al cierre del año','Créditos, hipotecas y saldos adeudados en tarjetas al 31 de diciembre.'],
+  ['non_labor','74','Ingresos brutos no laborales','Ventas, cobros comerciales o ingresos distintos a tus certificados F220.'],
+  ['non_labor_costs','77','Costos y deducciones no laborales','Gastos imputados a ingresos no laborales (requieren factura electrónica y soporte).'],
+  ['prior_refund','131','Saldo a favor del año anterior','Arrastre de un saldo a favor previo sin solicitud de devolución.'],
+];
 // Conceptos que la DIAN nombra entre los beneficios y los soportes del año
 // gravable 2025. Aquí solo abren una pregunta; la app no decide si aplican.
 const signFacts=[
@@ -534,8 +561,12 @@ const signFacts=[
 const signSample={gross:'70.000.000',contributions:'5.600.000',withholding:'1.200.000',balance:'1.200.000',balance_kind:'a_favor'};
 
 function pesos(text){
-  const value=String(text??'').replace(/[$\s]/g,'');
+  const value=String(text??'').replace(/COP|[$\s]/gi,'');
   if(!value)return null;
+  if(/^\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(value)){
+    const [whole,cents]=value.split('.');
+    return (BigInt(whole.replaceAll(',',''))*100n+BigInt(cents.padEnd(2,'0'))).toString();
+  }
   if(!/^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$/.test(value))throw new Error('Escribe los valores en pesos, por ejemplo 1.200.000.');
   const [whole,cents='']=value.split(',');
   return (BigInt(whole.replaceAll('.',''))*100n+BigInt(cents.padEnd(2,'0')||'0')).toString();
@@ -544,7 +575,7 @@ function pesos(text){
 function syncSign(){
   if(!session.user||!snap?.annual||!isOwner()){signDraft=null;return null;}
   const key=session.user.id+':'+snap.case.id;
-  if(signDraft?.key!==key)signDraft={key,values:{},facts:[],compared:false};
+  if(signDraft?.key!==key)signDraft={key,values:{},facts:[],meta:null,compared:false};
   return signDraft;
 }
 
@@ -553,6 +584,12 @@ function signEmployer(annual,index){
   const doc=annual.certificates[index],nit=digits(doc?.confirmed?.issuer_nit?.entered??doc?.confirmed?.issuer_nit?.value);
   const group=nit&&(annual.intake?.payroll??[]).find(item=>item.nit&&nit.startsWith(digits(item.nit)));
   return group?.name||['mi primer empleo','mi segundo empleo'][index]||'uno de mis empleos';
+}
+
+function nearDianThousand(draftVal,baseVal){
+  if(draftVal===null||baseVal===null||draftVal===baseVal)return false;
+  const gap=draftVal>baseVal?draftVal-baseVal:baseVal-draftVal;
+  return draftVal%100_000n===0n&&gap>0n&&gap<100_000n;
 }
 
 // Función pura: recibe las cifras transcritas (en centavos) y el contexto de Mi año.
@@ -567,87 +604,210 @@ function signCheck(draft,annual){
   const perDoc={gross:each(['gross']),contributions:each(['health','pension']),withholding:each(['withholding'])};
   const total=list=>list.length&&list.every(value=>value!==null)?list.reduce((sum,value)=>sum+value,0n):null;
   const estimate=eligible?annual.tax?.estimate:null;
+  const guideLines=eligible&&annual.tax?.draft_guide?.status==='ready'?Object.fromEntries((annual.tax.draft_guide.lines??[]).map(item=>[item.casilla,item])):null;
   const signed=(kind,amount)=>kind==='a_favor'?-BigInt(amount):BigInt(amount);
-  const supported={gross:total(perDoc.gross),contributions:total(perDoc.contributions),withholding:total(perDoc.withholding),
-    balance:estimate?signed(estimate.kind,estimate.amount):null};
-  const rows=(annual.intake?.payroll??[]).flatMap(group=>group.rows);
+  const guideBalance=()=>{
+    if(guideLines?.['129']?.value==null||guideLines?.['132']?.value==null||guideLines?.['133']?.value==null)return null;
+    const tax=BigInt(guideLines['129'].value),advance=BigInt(guideLines['133'].value),wh=BigInt(guideLines['132'].value),prior=BigInt(guideLines['131']?.value??0);
+    return tax+advance-wh-prior;
+  };
+  const facts=annual.tax?.facts??{},intake=annual.intake??{},signals=intake.signals??{},topes=intake.topes??{};
+  const assetsRef=facts.assets??topes.assets??signals.prior_assets??null;
+  const assetsSource=facts.assets!=null?'confirmed':topes.assets!=null?'tope':signals.prior_assets!=null?'prior':null;
+  const debtsRef=facts.debts??null;
+  const debtsSource=facts.debts!=null?'confirmed':null;
+  const supported={
+    gross:total(perDoc.gross),contributions:total(perDoc.contributions),withholding:total(perDoc.withholding),
+    balance:estimate?signed(estimate.kind,estimate.amount):guideBalance(),
+    assets:assetsRef!=null?BigInt(assetsRef):null,
+    debts:debtsRef!=null?BigInt(debtsRef):null,
+    non_labor:null,
+    non_labor_costs:null,
+    prior_refund:signals.prior_refund!=null?BigInt(signals.prior_refund):null,
+  };
+  const rows=(intake.payroll??[]).flatMap(group=>group.rows);
   const reported=rows.length&&rows.every(row=>row.cents!=null)?rows.reduce((sum,row)=>sum+BigInt(row.cents),0n):null;
-  const lines=signLines.map(([key,casilla,label,meaning])=>{
+  const buildLine=([key,casilla,label,meaning],optional=false)=>{
     const raw=draft.values[key],value=raw==null?null:key==='balance'?signed(draft.values.balance_kind,raw):BigInt(raw);
-    const base=supported[key],line={key,casilla,label,meaning,draft:value,supported:base,delta:null,missing:null,
-      reported:key==='gross'?reported:null,status:value===null?'sin_dato':base===null?'sin_soporte':value===base?'coincide':'difiere'};
-    if(line.status==='difiere'){
-      line.delta=value-base;
-      const gap=line.delta<0n?-line.delta:line.delta;
-      if(key!=='balance'&&value<base)line.missing=perDoc[key].findIndex(amount=>amount===gap);
-      if(line.missing===-1)line.missing=null;
+    const base=supported[key];
+    const isNonLabor=key==='non_labor'||key==='non_labor_costs';
+    let status=value===null?'sin_dato':isNonLabor?(value>0n?'alerta':'sin_novedad'):base===null?'sin_soporte':value===base||nearDianThousand(value,base)?'coincide':'difiere';
+    const line={key,casilla,label,meaning,optional,draft:value,supported:base,delta:null,missing:null,
+      rounded:status==='coincide'&&value!==null&&base!==null&&value!==base,
+      double_sum:false,patrimony_drop:false,prior_refund_explained:false,
+      sourceKind:key==='assets'?assetsSource:key==='debts'?debtsSource:null,
+      reported:key==='gross'?reported:null,status};
+    if(line.status==='difiere'||line.status==='alerta'){
+      if(base!==null)line.delta=value-base;
+      if(line.status==='difiere'&&!optional&&key!=='balance'&&value<base){
+        const gap=-line.delta;
+        line.missing=perDoc[key].findIndex(amount=>amount===gap);
+        if(line.missing===-1)line.missing=null;
+      }
     }
     return line;
-  });
-  const by=Object.fromEntries(lines.map(line=>[line.key,line]));
-  // El saldo cambia en el mismo valor que las retenciones que falten.
+  };
+  const lines=signLines.map(item=>buildLine(item,false));
+  const optionalLines=signOptionalLines.map(item=>buildLine(item,true));
+  const allLines=[...lines,...optionalLines];
+  const by=Object.fromEntries(allLines.map(line=>[line.key,line]));
+  // Detector de doble suma en casilla 32 (ej. F220 bruto + aportes de casilla 33).
+  const contribRef=by.contributions.draft??by.contributions.supported??0n;
+  if(by.gross.status==='difiere'&&by.gross.delta>0n&&contribRef>0n){
+    const gap=by.gross.delta-contribRef;
+    if((gap<0n?-gap:gap)<100_000n)by.gross.double_sum=true;
+  }
+  // Alerta de caída material en patrimonio bruto (casilla 29 vs referencia).
+  if(by.assets.draft!==null&&by.assets.supported!==null&&by.assets.draft<by.assets.supported){
+    const drop=by.assets.supported-by.assets.draft;
+    if(drop>=1_000_000_00n||(by.assets.supported>0n&&drop*100n>=by.assets.supported*15n))by.assets.patrimony_drop=true;
+  }
+  // El saldo cambia en el mismo valor que las retenciones que falten o que un arrastre de casilla 131.
   const explained=by.balance.status==='difiere'&&by.withholding.status==='difiere'&&by.balance.delta===-by.withholding.delta;
+  const priorRefundGap=by.balance.delta!==null&&by.prior_refund.draft?by.balance.delta+by.prior_refund.draft:null;
+  const priorRefundExplained=by.balance.status==='difiere'&&!explained&&by.prior_refund.draft>0n&&
+    (by.balance.delta===-by.prior_refund.draft||(priorRefundGap!==null&&(priorRefundGap<0n?-priorRefundGap:priorRefundGap)<100_000n));
   by.balance.explained=explained;
-  const names={gross:'los ingresos brutos',contributions:'los aportes obligatorios de salud y pensión',withholding:'las retenciones'};
-  const questions=lines.filter(line=>line.status==='difiere'&&line.key!=='balance').map(line=>
-    `En el borrador ${names[line.key]} son ${money(line.draft)}. En mis certificados suman ${money(line.supported)}. `+
-    (line.missing!==null?`La diferencia es igual al valor del certificado de ${signEmployer(annual,annual.certificates.indexOf(docs[line.missing]))}. ¿Se incluyó ese certificado?`:'¿De dónde sale la diferencia?'));
+  by.balance.prior_refund_explained=priorRefundExplained;
+  const names={gross:'los ingresos brutos',contributions:'los aportes obligatorios de salud y pensión',withholding:'las retenciones',
+    assets:'el patrimonio bruto (casilla 29)',debts:'las deudas (casilla 30)',prior_refund:'el saldo a favor del año anterior (casilla 131)'};
+  const show=value=>money(value<0n?-value:value)+(value<0n?' a favor':value>0n?' a pagar':'');
+  const questions=[];
+  lines.filter(line=>line.status==='difiere'&&line.key!=='balance').forEach(line=>{
+    if(line.double_sum){
+      questions.push(`En el borrador los ingresos brutos (casilla 32) son ${money(line.draft)}, pero en mis certificados ya suman ${money(line.supported)}. La diferencia (${money(line.delta)}) coincide con mis aportes de salud y pensión (${money(contribRef)}, casilla 33). ¿Se sumaron esos aportes encima del total bruto?`);
+    }else{
+      questions.push(`En el borrador ${names[line.key]} son ${money(line.draft)}. En mis certificados suman ${money(line.supported)}. `+
+        (line.missing!==null?`La diferencia es igual al valor del certificado de ${signEmployer(annual,annual.certificates.indexOf(docs[line.missing]))}. ¿Se incluyó ese certificado?`:'¿De dónde sale la diferencia?'));
+    }
+  });
   if(by.balance.status==='difiere'&&!explained){
-    const show=value=>money(value<0n?-value:value)+(value<0n?' a favor':value>0n?' a pagar':'');
-    questions.push(`El saldo del borrador es ${show(by.balance.draft)}. Con mis certificados, una estimación para mi caso da ${show(by.balance.supported)}. ¿Qué otros conceptos se incluyeron?`);
+    if(priorRefundExplained){
+      questions.push(`El saldo del borrador es ${show(by.balance.draft)} y coincide con el saldo a favor arrastrado del año anterior en casilla 131 (${money(by.prior_refund.draft)}). ¿Confirmamos en mi Formulario 210 anterior que no pedí devolución ni compensación?`);
+    }else{
+      questions.push(`El saldo del borrador es ${show(by.balance.draft)}. Con mis certificados, una estimación para mi caso da ${show(by.balance.supported)}. ¿Qué otros conceptos se incluyeron?`);
+    }
+  }
+  if(by.non_labor.status==='alerta'){
+    questions.push(`El borrador incluye ${money(by.non_labor.draft)} en rentas no laborales (casilla 74) que no provienen de mis certificados de empleo (F220). ¿A qué operaciones o ingresos corresponden exactamente?`);
+  }
+  if(by.non_labor_costs.status==='alerta'){
+    questions.push(`La casilla 77 resta ${money(by.non_labor_costs.draft)} en costos y deducciones no laborales. ¿Todos tienen factura electrónica o documento soporte y cumplimiento de bancarización (art. 771-5 E.T.)?`);
+  }
+  if(by.assets.patrimony_drop){
+    questions.push(`El patrimonio bruto (casilla 29) aparece en ${money(by.assets.draft)}, por debajo de mi referencia (${money(by.assets.supported)}). ¿Faltó algún saldo o hubo retiros/ventas para respaldar la variación?`);
+  }else if(by.assets.status==='difiere'&&by.assets.delta!==null){
+    questions.push(`En el borrador ${names.assets} es ${money(by.assets.draft)} frente a ${money(by.assets.supported)} de referencia. ¿Qué bienes o saldos se incluyeron?`);
+  }
+  if(by.debts.status==='difiere'&&by.debts.delta!==null){
+    questions.push(`En el borrador ${names.debts} son ${money(by.debts.draft)} frente a ${money(by.debts.supported)} de referencia. ¿Qué saldo certificado a 31 de diciembre se tomó?`);
   }
   signFacts.filter(([id])=>draft.facts.includes(id)).forEach(([, ,question])=>questions.push(question));
-  const compared=lines.filter(line=>['coincide','difiere'].includes(line.status));
+  const comparedLines=allLines.filter(line=>line.draft!==null&&['coincide','difiere'].includes(line.status));
   const message=questions.length?
     `Hola. Antes de firmar revisé el borrador con mis soportes y tengo ${questions.length===1?'una pregunta':questions.length+' preguntas'}:\n\n`+
       questions.map((question,index)=>`${index+1}. ${question}`).join('\n')+'\n\nSi hace falta, te envío los certificados. Gracias.':
-    compared.length?'Hola. Antes de firmar comparé el borrador con mis certificados y las cifras que revisé coinciden. ¿Hay algo más que deba revisar antes de firmar? Gracias.':'';
-  return {lines,questions,message,
-    counts:{coincide:lines.filter(line=>line.status==='coincide').length,difiere:lines.filter(line=>line.status==='difiere').length,
-      sin_soporte:lines.filter(line=>line.status==='sin_soporte').length}};
+    comparedLines.length?'Hola. Antes de firmar comparé el borrador con mis certificados y las cifras que revisé coinciden. ¿Hay algo más que deba revisar antes de firmar? Gracias.':'';
+  return {lines,optionalLines,allLines,questions,message,
+    counts:{
+      coincide:comparedLines.filter(line=>line.status==='coincide').length,
+      difiere:comparedLines.filter(line=>line.status==='difiere').length,
+      sin_soporte:lines.filter(line=>line.status==='sin_soporte').length,
+      alerta:optionalLines.filter(line=>line.status==='alerta').length,
+    }};
+}
+
+function signUploadBanner(draft){
+  const meta=draft.meta;
+  if(!meta)return '';
+  const items=[];
+  if(meta.state==='requiere_manual')return `<p class="mvp-notice">${esc(meta.notice)}</p>`;
+  const count=Object.keys(meta.values??{}).filter(key=>key!=='balance_kind'&&meta.values[key]!=null).length;
+  items.push(`<p class="mvp-notice"><strong>Formulario 210 ${meta.formulario?'Nº '+esc(meta.formulario):''} leído en memoria:</strong> precargamos ${count} cifras${meta.anio?' (año '+esc(meta.anio)+')':''}. Revísalas antes de comparar; ni el PDF ni estas cifras se guardan en el servidor.</p>`);
+  if(meta.anio_coincide===false)items.push(`<p class="mvp-error" role="alert">El año del PDF (${esc(meta.anio)}) no coincide con este caso (${esc(snap.case.year)}).</p>`);
+  if(meta.titular_coincide===false)items.push('<p class="mvp-error" role="alert">La identificación del PDF no coincide con la cédula de este caso.</p>');
+  return items.join('');
 }
 
 function signForm(draft){
   const sample=snap.case.identity==='1000000001'&&snap.case.year==='2025';
   const value=key=>draft.values[key]==null?'':esc(money(draft.values[key]).replace(/^\$ /,''));
-  return `<p>¿Otra persona te preparó la declaración? Copia cuatro cifras del Formulario 210 que te enviaron. Las comparamos con los certificados que ya confirmaste.</p>
+  const hasOptional=signOptionalLines.some(([key])=>draft.values[key]!=null);
+  return `<p>¿Tienes una declaración preliminar (propia, de un contador o de otra herramienta)? Sube el PDF o escribe las cifras para compararlas con tus certificados sin guardar el borrador en el servidor.</p>
+    <div class="sign-upload-box">
+      <label for="sign-f210-file"><strong>Cargar PDF preliminar del Formulario 210</strong> (opcional)</label>
+      <p class="mvp-status">Lee automáticamente las casillas en formato estándar DIAN sin guardar el archivo ni sus montos.</p>
+      <div class="sign-upload-controls">
+        <input id="sign-f210-file" type="file" accept="application/pdf,.pdf" data-f210-input>
+        <button type="button" class="button secondary" data-f210-read>Leer PDF del borrador</button>
+      </div>
+      <div id="sign-upload-feedback" aria-live="polite">${signUploadBanner(draft)}</div>
+    </div>
     <form class="mvp-form sign-form" data-form="sign-check">
       ${signLines.slice(0,3).map(([key,casilla,label])=>`<label>${label}<small>Casilla ${casilla} del formulario${key==='contributions'?'. Puedes dejarla vacía.':''}</small>
         <input name="${key}" inputmode="decimal" maxlength="32" placeholder="En pesos" value="${value(key)}" ${key==='contributions'?'':'required'}></label>`).join('')}
-      <fieldset class="annual-choice"><legend>¿Cómo termina el borrador?<small>Está al final del formulario, como total saldo a pagar o total saldo a favor.</small></legend>
+      <fieldset class="annual-choice"><legend>¿Cómo termina el borrador?<small>Casilla 136 (saldo a pagar) o casilla 137 (saldo a favor).</small></legend>
         <div class="annual-choice-options sign-kind">${[['a_favor','Saldo a favor'],['a_pagar','Saldo a pagar']].map(([id,name])=>
           `<label class="checkbox-label"><input type="radio" name="balance_kind" value="${id}" required ${draft.values.balance_kind===id?'checked':''}><span>${name}</span></label>`).join('')}</div></fieldset>
       <label>Valor de ese saldo<input name="balance" inputmode="decimal" maxlength="32" placeholder="En pesos" value="${value('balance')}" required></label>
+      <details class="sign-more" ${hasOptional?'open':''}><summary>Más casillas del Formulario 210 (patrimonio, deudas, no laborales y saldo anterior)</summary>
+        <div class="sign-more-fields">${signOptionalLines.map(([key,casilla,label])=>`<label>${label}<small>Casilla ${casilla} (opcional)</small>
+          <input name="${key}" inputmode="decimal" maxlength="32" placeholder="En pesos" value="${value(key)}"></label>`).join('')}</div></details>
       <fieldset><legend>Cosas que solo tú sabes<small>Marca lo que te pasó en ${esc(snap.case.year)}. Sirve para preguntar; la app no decide si aplica.</small></legend>
         ${signFacts.map(([id,label])=>`<label class="checkbox-label"><input type="checkbox" name="fact" value="${id}" ${draft.facts.includes(id)?'checked':''}><span>${label}</span></label>`).join('')}</fieldset>
       <button class="button primary lime" type="submit">Comparar con mis soportes</button>
     </form>
     ${sample?'<div class="annual-secondary"><button type="button" class="mvp-link quiet-button" data-sign-sample>Usar el borrador de ejemplo</button></div>':''}
-    <p class="mvp-status">Estas cifras se quedan en esta pestaña. No se guardan en el caso ni salen de tu navegador.</p>`;
+    <p class="mvp-status">Estas cifras se quedan en esta pestaña. Ni el PDF ni las cifras del borrador se guardan en el servidor.</p>`;
 }
 
 function signResult(draft){
   const result=signCheck(draft,snap.annual),{counts}=result;
+  const visibleLines=[...result.lines,...result.optionalLines.filter(line=>line.draft!==null)];
   const show=(line,value)=>line.key==='balance'?money(value<0n?-value:value)+(value<0n?' a favor':value>0n?' a pagar':''):money(value);
-  const badge={coincide:['sign-ok','Coincide'],difiere:['sign-diff','No coincide'],sin_soporte:['sign-none','Sin soporte para comparar'],sin_dato:['sign-none','No la escribiste']};
+  const badge={coincide:['sign-ok','Coincide'],difiere:['sign-diff','No coincide'],alerta:['sign-diff','Requiere revisión'],sin_novedad:['sign-none','En cero'],sin_soporte:['sign-none','Sin soporte para comparar'],sin_dato:['sign-none','No la escribiste']};
   const summary=[counts.coincide?`${counts.coincide} ${counts.coincide===1?'cifra coincide':'cifras coinciden'}`:'',
     counts.difiere?`${counts.difiere} no ${counts.difiere===1?'coincide':'coinciden'}`:'',
+    counts.alerta?`${counts.alerta} ${counts.alerta===1?'casilla requiere revisión':'casillas requieren revisión'}`:'',
     counts.sin_soporte?`${counts.sin_soporte} sin soporte para comparar`:''].filter(Boolean).join(' · ');
   const sourceKey={gross:'gross',contributions:'health',withholding:'withholding'};
-  return `<p class="sign-summary" role="status"><strong>${summary||'Todavía no hay cifras para comparar.'}</strong></p>
-    <ul class="sign-lines">${result.lines.map(line=>{
+  const originLabel=line=>{
+    if(line.key==='balance')return snap.annual.tax?.estimate?'Estimación de Renta Clara':'Base laboral de Mi año';
+    if(line.key==='assets')return line.sourceKind==='confirmed'?'Patrimonio confirmado':'Referencia Exógena / anterior';
+    if(line.key==='debts')return line.sourceKind==='confirmed'?'Deudas confirmadas':'Reportado en Exógena';
+    if(line.key==='prior_refund')return 'Reportado en Exógena';
+    if(line.key==='non_labor'||line.key==='non_labor_costs')return 'Alcance de tus F220';
+    return 'En tus certificados';
+  };
+  const lineHint=line=>{
+    if(line.rounded)return 'La diferencia menor a $ 1.000 corresponde al redondeo legal a miles de la DIAN (art. 577 E.T.).';
+    if(line.double_sum)return 'La diferencia coincide exactamente con tus aportes obligatorios de salud y pensión (casilla 33). Verifica en la página del Formulario 220 que no se hayan sumado encima del total de ingresos brutos.';
+    if(line.patrimony_drop)return 'Baja de forma marcada frente a tu referencia. Si no vendiste bienes ni retiraste saldos, verifica en tus extractos y soportes al 31 de diciembre que no falte patrimonio antes de presentar.';
+    if(line.key==='non_labor'&&line.status==='alerta')return 'Declara ingresos fuera de tus certificados laborales (F220). Pide el detalle exacto de qué ventas o ingresos lo componen.';
+    if(line.key==='non_labor_costs'&&line.status==='alerta')return 'Incluye costos y gastos no laborales. Deben tener relación de causalidad, factura electrónica o documento soporte y pago bancarizado.';
+    if(line.status!=='difiere')return '';
+    if(line.key==='balance'){
+      if(line.explained)return 'El saldo cambia en el mismo valor que las retenciones que faltan.';
+      if(line.prior_refund_explained)return 'Ese saldo a favor coincide con el arrastre de casilla 131 (año anterior), no con retenciones de este año.';
+      return 'La estimación solo usa tus certificados. El borrador puede incluir otros conceptos.';
+    }
+    if(line.missing!==null){
+      return `La diferencia es igual al valor del certificado de ${esc(signEmployer(snap.annual,snap.annual.certificates.indexOf(snap.annual.certificates.filter(doc=>doc.confirmed)[line.missing])))}. Puede que no se haya tenido en cuenta.`+
+        (line.key==='withholding'?' Con menos retenciones, el saldo a pagar sube o el saldo a favor baja en ese valor.':'');
+    }
+    if(line.optional)return 'Revisa con el documento soporte o certificado al 31 de diciembre si el valor tomado en el borrador es exacto.';
+    return 'La diferencia no es igual a ningún certificado. Vale la pena preguntar de dónde sale.';
+  };
+  return `${signUploadBanner(draft)}<p class="sign-summary" role="status"><strong>${summary||'Todavía no hay cifras para comparar.'}</strong></p>
+    <ul class="sign-lines">${visibleLines.map(line=>{
       const gap=line.delta===null?null:line.delta<0n?-line.delta:line.delta;
-      const origin=line.key==='balance'?'Estimación de Renta Clara':'En tus certificados';
-      const hint=line.status!=='difiere'?'':line.key==='balance'?
-        (line.explained?'El saldo cambia en el mismo valor que las retenciones que faltan.':'La estimación solo usa tus certificados. El borrador puede incluir otros conceptos.'):
-        line.missing!==null?`La diferencia es igual al valor del certificado de ${esc(signEmployer(snap.annual,snap.annual.certificates.indexOf(snap.annual.certificates.filter(doc=>doc.confirmed)[line.missing])))}. Puede que no se haya tenido en cuenta.`+
-          (line.key==='withholding'?' Con menos retenciones, el saldo a pagar sube o el saldo a favor baja en ese valor.':''):
-        'La diferencia no es igual a ningún certificado. Vale la pena preguntar de dónde sale.';
+      const hint=lineHint(line);
+      const badgeLabel=line.rounded?'Coincide · redondeo DIAN':badge[line.status][1]+(gap!==null?' · '+money(gap):'');
       return `<li class="sign-line ${badge[line.status][0]}"><div class="sign-line-head"><h3>${line.label}</h3>
-        <span class="sign-badge">${badge[line.status][1]}${gap!==null?' · '+money(gap):''}</span></div>
+        <span class="sign-badge">${badgeLabel}</span></div>
         <p class="mvp-status">${line.meaning}${line.casilla?' Casilla '+line.casilla+'.':''}</p>
         <dl class="annual-values"><div><dt>En el borrador</dt><dd>${line.draft===null?'Sin dato':show(line,line.draft)}</dd></div>
-          <div><dt>${origin}</dt><dd>${line.supported===null?'Sin dato':show(line,line.supported)}</dd></div>
+          <div><dt>${originLabel(line)}</dt><dd>${line.supported===null?((line.key==='non_labor'||line.key==='non_labor_costs')?'Solo ingresos laborales':'Sin dato'):show(line,line.supported)}</dd></div>
           ${line.reported!==null?`<div><dt>Salarios reportados a la DIAN</dt><dd>${money(line.reported)}</dd></div>`:''}</dl>
         ${hint?`<p class="sign-hint">${hint}</p>`:''}
         ${sourceKey[line.key]?`<div class="annual-sources">${annualSources(sourceKey[line.key])}</div>`:''}</li>`;}).join('')}</ul>
@@ -659,7 +819,7 @@ function signResult(draft){
       <div class="annual-secondary"><button type="button" class="button primary lime" data-sign-copy>Copiar mensaje</button>
         <button type="button" class="mvp-link quiet-button" data-sign-edit>Cambiar las cifras</button></div></section>`:
       '<div class="annual-secondary"><button type="button" class="mvp-link quiet-button" data-sign-edit>Cambiar las cifras</button></div>'}
-    <p class="mvp-status">Una diferencia no prueba un error y una coincidencia no aprueba la declaración. Las cifras del borrador las transcribiste tú. Quien firma decide.</p>`;
+    <p class="mvp-status">Una diferencia no prueba un error y una coincidencia no aprueba la declaración. Las cifras del borrador se comparan sin guardar el PDF. Quien firma decide.</p>`;
 }
 
 function signTask(){
@@ -689,18 +849,115 @@ function annualReceipt(receipt, replacing){
     </form>`;
 }
 
+const guidanceTags={
+  por_confirmar:'Por confirmar',
+  fuera_de_alcance:'Ajustar en MUISCA',
+  aclarar:'Soporte clave',
+  nota:'Nota informativa',
+};
+
+function annualDraftGuideSection(draft){
+  if(!draft)return '';
+  if(draft.status!=='ready'){
+    const route=href('mi-anio/calculo/'+(draft.route||'certificados'));
+    return `<section class="annual-draft" aria-label="${esc(draft.title)}">
+      <div class="annual-draft-head"><h3>${esc(draft.title)}</h3><span class="annual-badge annual-badge-muted">Pendiente F220</span></div>
+      <p class="annual-draft-copy">${esc(draft.summary)}</p>
+      <div class="annual-secondary"><a class="mvp-link" href="${route}">Completar datos del Formulario 220</a></div>
+    </section>`;
+  }
+  const rows=(draft.lines||[]).map(line=>`<li>
+    <div class="annual-draft-row">
+      <div class="annual-draft-meta">
+        <span class="annual-casilla">C${esc(line.casilla)}</span>
+        <div><strong>${esc(line.label)}</strong><span class="annual-draft-source">${esc(line.source)}</span></div>
+      </div>
+      <strong class="annual-money annual-draft-val">${line.value!=null?money(line.value):'Por definir'}</strong>
+    </div>
+    <p class="annual-draft-note">${esc(line.note)}</p>
+  </li>`).join('');
+  const adjustments=draft.adjustments||[];
+  const adjHtml=adjustments.length?`<div class="annual-draft-adjustments">
+    <h4>Qué ajustar tú mismo en MUISCA antes de firmar</h4>
+    <ul>${adjustments.map(item=>`<li>
+      <div class="annual-draft-adj-head"><strong>Casilla ${esc(item.casillas)} · ${esc(item.title)}</strong>${item.value!=null?`<strong class="annual-money">${money(item.value)}</strong>`:''}</div>
+      <p>${esc(item.detail)}</p>
+    </li>`).join('')}</ul>
+  </div>`:'';
+  return `<section class="annual-draft" aria-label="Borrador base del Formulario 210">
+    <div class="annual-draft-head"><h3>${esc(draft.title)}</h3><span class="annual-badge annual-badge-ok">Sin contador · Base parcial</span></div>
+    <p class="annual-draft-summary"><strong>${esc(draft.summary)}</strong></p>
+    <p class="annual-draft-copy">${esc(draft.disclaimer)}</p>
+    <ul class="annual-draft-lines">${rows}</ul>
+    ${adjHtml}
+  </section>`;
+}
+
+function annualGuidanceSection(items, headingText, subtitle=''){
+  if(!items.length)return '';
+  return `<section class="annual-guidance" aria-label="${esc(headingText)}">
+    <div class="annual-guidance-head"><h3>${esc(headingText)}</h3>${subtitle?`<p class="annual-plan-intro">${esc(subtitle)}</p>`:''}</div>
+    <ol class="annual-guidance-list">${items.map((item,index)=>
+      `<li class="annual-guidance-item annual-guidance-${esc(item.kind)}">
+        <span class="annual-step-num" aria-hidden="true">${index+1}</span>
+        <div class="annual-step-body">
+          <div class="annual-step-head"><strong>${esc(item.title)}</strong><span class="annual-tag">${esc(guidanceTags[item.kind]||'Revisar')}</span></div>
+          <p class="annual-step-action">${esc(item.action)}</p>
+          <p class="annual-step-where">${esc(item.where)}</p>
+        </div>
+      </li>`).join('')}</ol></section>`;
+}
+
+function annualTaxReviewGuidance(tax){
+  const guidance=tax.guidance??[];
+  if(!guidance.length)return [tax.reason?`<p class="mvp-notice">${esc(tax.reason)}</p>`:'',false,false];
+  const pending=guidance.filter(item=>item.kind==='por_confirmar');
+  const others=guidance.filter(item=>item.kind!=='por_confirmar');
+  const onlyPending=pending.length===guidance.length;
+  const intro=onlyPending
+    ?'<p class="mvp-notice"><strong>Te faltan datos por confirmar para terminar el flujo</strong>Marcaste «No sé» en los puntos de abajo. Consulta cada fuente sugerida y vuelve para completar tus respuestas.</p>'
+    :'';
+  const pendingCta=pending.length
+    ?`<div class="annual-secondary">${action('Ya tengo los datos: completar mis respuestas',href('mi-anio/calculo/'+(pending[0].route||'contexto')),onlyPending?'primary lime':'secondary')}</div>`:'';
+  const repairRoute=!pending.length?others.find(item=>item.route)?.route:null;
+  const repairCta=repairRoute
+    ?`<div class="annual-secondary">${action(repairRoute==='bienes'?'Revisar bienes y deudas':'Actualizar mis respuestas',href('mi-anio/calculo/'+repairRoute),'secondary')}</div>`:'';
+  const planIntro=pending.length
+    ?'Estos puntos adicionales requieren soportes aparte antes de cerrar tu declaración.'
+    :tax.draft_guide?.status==='ready'
+      ?'Puedes presentarla tú mismo en MUISCA partiendo del borrador base de arriba y siguiendo este orden:'
+      :'Sigue este orden para dejar tu declaración lista:';
+  return [
+    intro+annualGuidanceSection(pending,'Qué falta confirmar y dónde conseguirlo')+pendingCta+
+      annualGuidanceSection(others,pending.length?'Además, cómo proceder con los demás puntos':'Tu ruta paso a paso',planIntro)+repairCta,
+    onlyPending,
+    Boolean(pendingCta||repairCta),
+  ];
+}
+
 function annualTaxResult(tax){
   const status=tax.screening.status;
   const names={a_favor:'Saldo estimado a favor',a_pagar:'Saldo estimado por pagar',sin_saldo:'Saldo estimado de cero'};
   const reasons=status==='criterio_identificado'?tax.screening.criteria.filter(rule=>rule.met===true):[];
+  const exogenaReasons=!reasons.length&&tax.screening.exogena_met?tax.screening.criteria.filter(rule=>rule.reported_met===true):[];
   const estimate=tax.estimate;
   const receipt=snap.annual.receipt;
+  const [guidanceHtml, onlyPending, hasEditCta]=estimate?['',false,false]:annualTaxReviewGuidance(tax);
+  const obligBadge=reasons.length?['annual-badge-ok','Obligación identificada']
+    :exogenaReasons.length?['annual-badge-warn','Reportado en Exógena']
+    :status==='sin_criterio_identificado'?['annual-badge-ok','Sin criterio identificado']
+    :['annual-badge-muted','Pendiente'];
+  const obligCopy=reasons.length?'Identificamos un criterio de obligación con tus datos confirmados.'
+    :exogenaReasons.length?'Tu Exógena supera al menos un tope legal (dato reportado por terceros; verifícalo con tus extractos). Declarar es presentar el formulario y no significa automáticamente saldo por pagar.'
+    :status==='sin_criterio_identificado'?'Ninguno de los criterios revisados se cumple con los datos confirmados de este perfil.'
+    :'Todavía faltan datos para revisar si te toca declarar.';
+  const obligList=reasons.length?reasons.map(rule=>`<li><span>${esc(rule.label)}</span>${rule.value!=null?`<strong class="annual-money">${money(rule.value)} <small>frente a tope ${money(rule.limit)}</small></strong>`:''}</li>`).join('')
+    :exogenaReasons.map(rule=>`<li><span>${esc(rule.label)}</span><strong class="annual-money">${money(rule.reported)} <small>frente a tope ${money(rule.limit)}</small></strong></li>`).join('');
   return `<div class="annual-result">
-    <div class="annual-obligation"><h3>¿Me toca declarar?</h3>
-      <p>${status==='criterio_identificado'?'Identificamos un criterio de obligación con tus datos confirmados.':
-        status==='sin_criterio_identificado'?'Ninguno de los criterios revisados se cumple con los datos confirmados de este perfil.':
-        'Todavía faltan datos para revisar si te toca declarar.'}</p>
-      ${reasons.length?`<ul>${reasons.map(rule=>`<li>${esc(rule.label)}${rule.value!=null?` · <span class="annual-money">${money(rule.value)}</span> frente a un tope de <span class="annual-money">${money(rule.limit)}</span>`:''}</li>`).join('')}</ul>`:''}
+    <div class="annual-obligation">
+      <div class="annual-obligation-head"><h3>¿Me toca declarar?</h3><span class="annual-badge ${obligBadge[0]}">${obligBadge[1]}</span></div>
+      <p>${obligCopy}</p>
+      ${obligList?`<ul class="annual-obligation-list">${obligList}</ul>`:''}
     </div>
     ${estimate?`<section class="annual-estimate" aria-label="Estimación para una primera declaración con ingresos laborales">
       <h3>${names[estimate.kind]}</h3><strong>${money(estimate.amount)}</strong>
@@ -713,11 +970,10 @@ function annualTaxResult(tax){
         `<div><dt>${label}</dt><dd>${money(estimate.lines[line])}${line==='132'?isaExplain('retenciones','retenciones'):''}</dd></div>`).join('')}</dl>
       <p class="mvp-status">Los certificados respaldan los ingresos, aportes y retenciones. Los bienes y deudas los informaste tú.</p>
       <div class="annual-sources">${annualSources('gross')}</div>`:
-      `${tax.reason?`<p class="mvp-notice">${esc(tax.reason)}</p>`:''}`}
-    ${annualNextSteps(receipt)}
-    <div class="annual-secondary">
-      <a class="mvp-link" href="${href('mi-anio/calculo/contexto')}">Revisar mis respuestas</a>
-    </div></div>`;
+      annualDraftGuideSection(tax.draft_guide)+guidanceHtml}
+    ${annualNextSteps(receipt, onlyPending)}
+    ${hasEditCta?'':`<div class="annual-secondary"><a class="mvp-link" href="${href('mi-anio/calculo/contexto')}">Revisar mis respuestas</a></div>`}
+    </div>`;
 }
 
 function annualTaxTask(tax, certificates, requested){
@@ -735,7 +991,10 @@ function annualTaxTask(tax, certificates, requested){
       <div class="annual-secondary">${(missing.length?missing:certificates).map(doc=>
         `<a class="mvp-link" href="${href('mi-anio/aportes/'+doc.kind)}">${kinds[doc.kind]}</a>`).join('')}</div>`,1];
   }
-  return [step==='resultado'?'Así se calculó tu resultado':step==='sin_criterio'?'Tu revisión de obligación':'Tu caso requiere revisar algo más',annualTaxResult(tax),3];
+  const guidance=tax.guidance??[];
+  const onlyPending=step==='revisar'&&guidance.length>0&&guidance.every(item=>item.kind==='por_confirmar');
+  return [step==='resultado'?'Así se calculó tu resultado':step==='sin_criterio'?'Tu revisión de obligación':onlyPending?'Falta confirmar datos para continuar':'Tu caso requiere revisar algo más',
+    annualTaxResult(tax),onlyPending?2:3];
 }
 
 function annualDocuments(){
@@ -769,6 +1028,7 @@ function annualPage(parts){
     title='Tu constancia';
     task=annualReceipt(receipt,parts[4]==='cambiar');
   }else if(signPage){
+    stage=tax?.estimate?3:totals?2:1;
     title='Antes de firmar';
     task=signTask();
   }else if(editProfile){
@@ -782,7 +1042,10 @@ function annualPage(parts){
   }else if(slot){
     title=doc?'Revisa '+(slot===employmentKinds[0]?'el primer certificado':'el segundo certificado'):
       'Sube '+(slot===employmentKinds[0]?'tu primer certificado':'el certificado de tu segundo empleo');
-    task=doc?annualFields(doc,Boolean(edit),Boolean(taxEdit)):`<p>Pide a tu empleador el certificado de ingresos y retenciones de ${esc(snap.case.year)}. También se llama Formulario 220.</p>${annualUpload(slot)}`;
+    task=doc?annualFields(doc,Boolean(edit),Boolean(taxEdit)):`<p>Pide a tu empleador el certificado de ingresos y retenciones de ${esc(snap.case.year)}. También se llama Formulario 220.</p>${annualUpload(slot)}
+      <details class="mvp-audit"><summary>Dónde conseguir tu Formulario 220</summary>
+        <p>Descárgalo desde el <strong>portal de nómina o autogestión de empleados</strong> de tu empresa, o pídelo a <strong>Talento Humano / Nómina</strong> (también si ya no trabajas ahí). El Formulario 220 lo expide tu empleador y <strong>no</strong> se descarga desde la DIAN.</p>
+      </details>`;
   }else if(totals&&tax&&(parts[3]==='calculo'||tax_revision>0)){
     [title,task,stage]=annualTaxTask(tax,certificates,parts[3]==='calculo'?parts[4]:null);
   }else if(totals){
@@ -1181,9 +1444,13 @@ async function askIsa(form,question,focus){
   }
 }
 
+function fileBase64(file){
+  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(new Error('No pudimos leer el archivo.'));reader.readAsDataURL(file);});
+}
+
 async function uploadFile(kind,file,caseId,form,details={}){
   if(!file || file.size>10*1024*1024 || !file.name.toLowerCase().endsWith('.pdf'))throw new Error('Selecciona un PDF de hasta 10 MiB.');
-  const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(new Error('No pudimos leer el archivo.'));reader.readAsDataURL(file);});
+  const base64=await fileBase64(file);
   const payload={kind,name:file.name,base64,...details},url='/api/cases/'+caseId+'/upload';
   return form?submitOnce(form,url,payload):api(url,payload);
 }
@@ -1210,7 +1477,7 @@ app.addEventListener('submit',async event=>{
     const draft=syncSign(),data=new FormData(form);
     try{
       const values={balance_kind:data.get('balance_kind')};
-      for(const key of ['gross','contributions','withholding','balance'])values[key]=pesos(data.get(key));
+      for(const key of ['gross','contributions','withholding','balance',...signOptionalLines.map(([item])=>item)])values[key]=pesos(data.get(key));
       draft.values=values;draft.facts=data.getAll('fact');draft.compared=true;
     }catch(error){formError(form,error);return;}
     form.dataset.dirty='no';await render(false);
@@ -1262,7 +1529,7 @@ app.addEventListener('submit',async event=>{
       const guided=type==='annual-exogena';
       const file=values.get('file');
       if(!file || file.size>10*1024*1024 || !file.name.toLowerCase().endsWith('.xlsx'))throw new Error('Selecciona un XLSX de hasta 10 MiB.');
-      const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(new Error('No pudimos leer el archivo.'));reader.readAsDataURL(file);});
+      const base64=await fileBase64(file);
       const save=guided||button.value==='save';
       const payload={name:file.name,base64,save,expected_report_id:snap.exogena_reports?.[0]?.id??null,...(guided?{match_case:true}:{})};
       const result=await (save?submitOnce(form,'/api/cases/'+caseId+'/exogena',payload):api('/api/cases/'+caseId+'/exogena',payload));
@@ -1372,6 +1639,31 @@ app.addEventListener('click',async event=>{
     closeIsa();
     const task=app.querySelector('#annual-task-title');
     task?.focus({preventScroll:true});task?.scrollIntoView({block:'start'});
+    return;
+  }
+  if(event.target.closest('[data-f210-read]')){
+    const input=app.querySelector('[data-f210-input]'),btn=event.target.closest('[data-f210-read]'),file=input?.files?.[0];
+    if(!file){toast('Elige primero el archivo PDF del Formulario 210.');input?.focus();return;}
+    if(!file.name.toLowerCase().endsWith('.pdf')||file.size>10*1024*1024){toast('Selecciona un PDF de hasta 10 MiB.');return;}
+    btn.disabled=true;btn.textContent='Leyendo PDF…';
+    try{
+      const base64=await fileBase64(file);
+      const parsed=await api(`/api/cases/${snap.case.id}/inspect-f210`,{name:file.name,base64});
+      const draft=syncSign();
+      if(draft){
+        draft.meta=parsed;
+        if(parsed.state==='datos_extraidos'){
+          draft.values={...draft.values,...parsed.values};
+          draft.compared=false;
+        }
+      }
+      await render(false);
+      if(parsed.state==='datos_extraidos')toast('Casillas leídas del PDF en memoria. Revisa y compara.');
+    }catch(error){
+      const box=app.querySelector('#sign-upload-feedback');
+      if(box)box.innerHTML=`<p class="mvp-error" role="alert">${esc(error.message)}</p>`;else toast(error.message);
+      if(btn.isConnected){btn.disabled=false;btn.textContent='Leer PDF del borrador';}
+    }
     return;
   }
   if(event.target.closest('[data-sign-sample]')){

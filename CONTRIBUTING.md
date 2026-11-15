@@ -4,6 +4,12 @@
 
 Revisa el [trabajo pendiente](docs/pendientes.md) y los [issues abiertos](https://github.com/juanfers1/renta-clara/issues). Elige una tarea con criterio de aceptación y anúnciala en el issue para evitar duplicar trabajo. Una persona implementa y otra del grupo comprueba el cambio. Mantén cada PR centrado en un problema.
 
+## Qué necesitas según tu equipo
+
+- **Windows requiere WSL 2:** hoy la app no corre en Windows nativo (`backend/extraction.py`, `backend/exogena_reader.py` y `backend/worker_entry.py` importan `resource` de Unix, dos tests de `backend/test_mvp.py` comprueban permisos POSIX y la guía usa `.venv/bin/python` y `mktemp`). Trabaja dentro de WSL 2 (Ubuntu/Linux); ver [#8](https://github.com/juanfers1/renta-clara/issues/8).
+- **Qwen es opcional:** no necesitas GPU ni servidor LLM local para contribuir. La guía integrada (**Isa · Guía del caso**) y las suites de CI cubren todo el flujo sin Qwen; la integración opcional con Qwen local (`Isa · IA local`) solo se ha verificado hasta ahora en Apple Silicon con `oMLX` (ver [#9](https://github.com/juanfers1/renta-clara/issues/9)).
+- **Modo protegido solo en macOS (mantenedores):** las dos pruebas de `test_protected_mode` requieren Colima y `hdiutil` en macOS ([operación en modo protegido](docs/operacion-modo-protegido.md#retest)). Quienes contribuyen en Linux o WSL 2 pueden omitirlas; sin `RC_TEST_WORKER_SOCKET` la suite las salta y CI en Linux cubre todo el resto.
+
 ## De una rama al pull request
 
 1. Actualiza `main` y crea una rama. Usa `feat/`, `fix/`, `test/` o `docs/` y un nombre corto.

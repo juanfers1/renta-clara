@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from exogena_reader import ReaderError, read_report
-from extraction import ExtractionError, extract
+from extraction import ExtractionError, extract, extract_f210_preliminar
 
 MAX_INPUT = 10 * 1024 * 1024
 MAX_IMAGES = 20 * 1024 * 1024
@@ -16,12 +16,14 @@ MAX_IMAGES = 20 * 1024 * 1024
 def process(kind, raw):
     if kind == "xlsx":
         return {"result": read_report(raw)}
-    if kind not in ("pdf", "employment", "receipt"):
+    if kind not in ("pdf", "employment", "receipt", "f210"):
         raise ValueError("Tipo de documento no admitido.")
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
         original = path / "input.pdf"
         original.write_bytes(raw)
+        if kind == "f210":
+            return {"result": extract_f210_preliminar(original)}
         result = extract(original, path, employment=kind == "employment", render_only=kind == "receipt")
         images = [path / f"{page}.png" for page in range(1, len(result["pages"]) + 1)]
         if sum(image.stat().st_size for image in images) > MAX_IMAGES:

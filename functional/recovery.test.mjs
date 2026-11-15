@@ -402,3 +402,292 @@ test('signCheck and signTask refuse to confirm incomplete or duplicate certifica
   assert.equal(validRes.counts.coincide,4);
   assert.match(validRes.message,/las cifras que revisé coinciden/);
 });
+
+test('pesos parses Colombian pesos formatting and rejects invalid inputs',()=>{
+  const h=harness(async()=>response(200,{}));
+  assert.equal(h.run("pesos('70.000.000')"),'7000000000');
+  assert.equal(h.run("pesos('$ 1.200.000,50')"),'120000050');
+  assert.equal(h.run("pesos('')"),null);
+  assert.throws(()=>h.run("pesos('abc')"),/Escribe los valores en pesos/);
+});
+
+test('Antes de firmar detects missing-employer withholding, explains balance delta, and sets Isa stage',()=>{
+  const h=harness(async()=>response(200,{}));
+  h.run(`snap={
+    case:{id:'example',identity:'1000000001',year:'2025',label:'Caso sintético',role:'owner'},
+    documents:[],exogena_comparison:{comparable:false},
+    annual:{
+      profile:'two',
+      totals:{wages:'7000000000',withholding:'120000000'},
+      issue:null,
+      tax_revision:1,
+      tax:{step:'resultado',facts:{},screening:{status:'ok',criteria:[]},estimate:{kind:'a_favor',amount:'120000000'},reason:null},
+      intake:{payroll:[
+        {name:'Norte Ejemplo SAS',nit:'9001',rows:[{cents:'4000000000'}]},
+        {name:'Nube Ejemplo SAS',nit:'9002',rows:[{cents:'3000000000'}]}
+      ]},
+      certificates:[
+        {id:'c1',kind:'employment_first',confirmed:{issuer_nit:{value:'9001'},gross:{value:'4000000000'},health:{value:'160000000'},pension:{value:'160000000'},withholding:{value:'40000000'}}},
+        {id:'c2',kind:'employment_second',confirmed:{issuer_nit:{value:'9002'},gross:{value:'3000000000'},health:{value:'120000000'},pension:{value:'120000000'},withholding:{value:'80000000'}}}
+      ]
+    }
+  };`);
+
+  assert.match(h.run('signForm(syncSign())'),/data-sign-sample/);
+  const stage3Html=h.run("annualPage(['caso','example','mi-anio','antes-de-firmar'])");
+  assert.match(stage3Html,/id="isa-dialog"[^>]*data-stage="3"/);
+  assert.match(stage3Html,/¿Cómo se calculó mi saldo estimado\?/);
+
+  h.run("Object.assign(syncSign(),{values:{gross:'7000000000',contributions:'560000000',withholding:'40000000',balance:'40000000',balance_kind:'a_favor'},facts:['dependientes','compras'],compared:true});");
+  const explained=h.run('signCheck(signDraft,snap.annual)');
+  assert.equal(explained.counts.coincide,2);
+  assert.equal(explained.counts.difiere,2);
+  assert.equal(explained.counts.sin_soporte,0);
+  const by=Object.fromEntries(explained.lines.map(line=>[line.key,line]));
+  assert.equal(by.gross.reported,7000000000n);
+  assert.equal(by.withholding.missing,1);
+  assert.equal(by.withholding.delta,-80000000n);
+  assert.equal(by.balance.explained,true);
+  assert.equal(explained.questions.length,3);
+  assert.match(explained.message,/tengo 3 preguntas/);
+  assert.match(explained.message,/Nube Ejemplo SAS/);
+  assert.match(explained.message,/dependientes económicos/);
+  assert.match(explained.message,/beneficio del 1 %/);
+
+  const resHtml=h.run('signResult(signDraft)');
+  assert.match(resHtml,/2 cifras coinciden · 2 no coinciden/);
+  assert.match(resHtml,/Salarios reportados a la DIAN<\/dt><dd>\$ 70\.000\.000<\/dd>/);
+  assert.match(resHtml,/Nube Ejemplo SAS/);
+  assert.match(resHtml,/Con menos retenciones, el saldo a pagar sube/);
+  assert.match(resHtml,/El saldo cambia en el mismo valor que las retenciones que faltan/);
+  assert.match(resHtml,/id="sign-message-text"/);
+
+  h.run("signDraft.values.balance='50000000';signDraft.values.balance_kind='a_pagar';");
+  const unexplained=h.run('signCheck(signDraft,snap.annual)');
+  const unexplainedBy=Object.fromEntries(unexplained.lines.map(line=>[line.key,line]));
+  assert.equal(unexplainedBy.balance.explained,false);
+  assert.equal(unexplained.questions.length,4);
+  assert.match(unexplained.message,/¿Qué otros conceptos se incluyeron\?/);
+
+  h.run("snap.case.identity='1000000099';snap.annual.tax.estimate=null;");
+  assert.doesNotMatch(h.run('signForm(syncSign())'),/data-sign-sample/);
+  assert.match(h.run("annualPage(['caso','example','mi-anio','antes-de-firmar'])"),/id="isa-dialog"[^>]*data-stage="2"/);
+});
+
+test('all-unknown answers keep stage 2 active, show where to get each datum, and restore the path back to contexto',()=>{
+  const h=harness(async()=>response(200,{}));
+  h.run(`snap={
+    case:{id:'example',year:'2025',label:'Caso sintético',role:'owner'},
+    documents:[],exogena_comparison:{comparable:false},
+    annual:{
+      profile:'one',
+      intake:{state:'pendiente',bank_rows:0},
+      totals:{wages:'2000000000',withholding:'0'},
+      tax_revision:1,
+      certificates:[{id:'doc',kind:'employment_first',confirmed:{wages:{page:1},withholding:{page:1}}}],
+      tax:{
+        step:'revisar',
+        facts:{resident:'unknown',iva:'unknown',first:'unknown',other:'unknown'},
+        screening:{status:'pendiente',criteria:[]},
+        estimate:null,
+        reason:'Confirma tu residencia fiscal.',
+        guidance:[
+          {key:'resident',kind:'por_confirmar',title:'Confirma tu residencia fiscal <script>',where:'Regla 183 días.',action:'Marca Sí.',route:'contexto'},
+          {key:'iva',kind:'por_confirmar',title:'Verifica IVA en RUT',where:'Casilla 53 del RUT en la DIAN.',action:'Marca Sí o No.',route:'contexto'}
+        ]
+      }
+    }
+  };`);
+  const page=h.run("annualPage(['caso','example','mi-anio'])");
+  assert.match(page,/aria-current="step">.*?<span class="annual-step-name">Tu situación/);
+  assert.match(page,/Falta confirmar datos para continuar/);
+  assert.doesNotMatch(page,/<script>/);
+  assert.match(page,/Casilla 53 del RUT en la DIAN/);
+  assert.match(page,/class="button primary lime"[^>]*href="#\/caso\/example\/mi-anio\/calculo\/contexto"[^>]*>Ya tengo los datos: completar mis respuestas/);
+  assert.equal(page.match(/class="button primary lime"/g).length,1);
+
+  h.run(`snap.annual.profile=null;snap.annual.totals=null;snap.annual.certificates=[];`);
+  const intakePage=h.run("annualPage(['caso','example','mi-anio'])");
+  assert.match(intakePage,/Dónde y cómo descargar tu Excel en la DIAN/);
+  assert.match(intakePage,/Consultar información exógena/);
+
+  h.run(`snap.annual.profile='one';`);
+  const certPage=h.run("annualPage(['caso','example','mi-anio'])");
+  assert.match(certPage,/Dónde conseguir tu Formulario 220/);
+  assert.match(certPage,/portal de nómina/);
+});
+
+test('revisar step renders exogena obligation badge, numbered action steps, and single contexto link',()=>{
+  const h=harness(async()=>response(200,{}));
+  h.run(`snap={
+    case:{id:'example',year:'2025',label:'Caso sintético',role:'owner'},
+    documents:[],exogena_comparison:{comparable:false},
+    annual:{
+      profile:'one',
+      intake:{state:'disponible',bank_rows:1},
+      totals:{wages:'2000000000',withholding:'0'},
+      tax_revision:2,
+      certificates:[{id:'doc',kind:'employment_first',confirmed:{wages:{page:1},withholding:{page:1}}}],
+      tax:{
+        step:'revisar',
+        facts:{resident:'yes',iva:'no',first:'no',other:'yes'},
+        screening:{
+          status:'pendiente',
+          exogena_met:true,
+          criteria:[{key:'deposits',label:'Consignaciones, depósitos e inversiones',value:null,reported:'9500000000',reported_met:true,limit:'6971900000',met:null}]
+        },
+        estimate:null,
+        reason:'Una declaración anterior puede cambiar los saldos y el anticipo.',
+        guidance:[
+          {key:'deposits_gap',kind:'aclarar',title:'Justifica el origen de tus movimientos bancarios ($ 95.000.000)',where:'Supera el tope.',action:'Guarda los extractos de todo 2025.',route:null},
+          {key:'first',kind:'fuera_de_alcance',title:'Descarga tu declaración de renta anterior',where:'Patrimonio previo.',action:'Descarga el Formulario 210.',route:'contexto'},
+          {key:'wages_rounding',kind:'nota',title:'Diferencia menor por aproximación a miles',where:'Diferencia de $ 450.',action:'No requiere corrección.',route:null}
+        ]
+      }
+    }
+  };`);
+  const page=h.run("annualPage(['caso','example','mi-anio'])");
+  assert.match(page,/Reportado en Exógena/);
+  assert.match(page,/95\.000\.000/);
+  assert.match(page,/<ol class="annual-guidance-list">/);
+  assert.match(page,/class="annual-step-num"[^>]*>1</);
+  assert.match(page,/Tu ruta paso a paso/);
+  assert.match(page,/Actualizar mis respuestas/);
+  assert.doesNotMatch(page,/Revisar mis respuestas/);
+  assert.doesNotMatch(page,/Dónde consultarlo \/ qué revisar/);
+  assert.doesNotMatch(page,/Una declaración anterior puede cambiar los saldos/);
+});
+
+test('annual page renders concrete self-filing Formulario 210 draft guide on out-of-scope cases',()=>{
+  const h=harness(async()=>response(200,{}));
+  h.run(`snap={
+    case:{id:'example',year:'2025',identity:'123456',label:'Caso sintético',role:'owner',workflow:'exogena'},
+    documents:[],exogena_comparison:{comparable:false},
+    annual:{
+      profile:'one',
+      intake:{state:'disponible',bank_rows:1},
+      totals:{wages:'2000000000',withholding:'50000000'},
+      tax_revision:2,
+      certificates:[{id:'doc',kind:'employment_first',confirmed:{wages:{page:1},withholding:{page:1}}}],
+      tax:{
+        step:'revisar',
+        facts:{resident:'yes',iva:'no',first:'no',other:'yes'},
+        screening:{
+          status:'pendiente',
+          exogena_met:true,
+          criteria:[{key:'deposits',label:'Consignaciones, depósitos e inversiones',value:null,reported:'9500000000',reported_met:true,limit:'6971900000',met:null}]
+        },
+        estimate:null,
+        reason:'Tus otros ingresos o beneficios ajustan casillas puntuales; abajo tienes el borrador base.',
+        draft_guide:{
+          status:'ready',
+          route:null,
+          title:'Tu borrador base para el Formulario 210 (para llenar en MUISCA)',
+          summary:'Impuesto laboral base (casilla 129): $ 0 · retenciones confirmadas (casilla 132): $ 500.000.',
+          disclaimer:'Borrador de trabajo armado con F220 y Exógena.',
+          lines:[
+            {casilla:'29',label:'Patrimonio bruto al 31 de diciembre',value:'8500000000',source:'Referencia Exógena',note:'Actualízalo al cierre.'},
+            {casilla:'32',label:'Ingresos brutos por rentas de trabajo',value:'2400000000',source:'Confirmado F220',note:'Salarios y prestaciones.'},
+            {casilla:'129',label:'Impuesto laboral base',value:'0',source:'Calculado base',note:'Menor a 1.090 UVT.'}
+          ],
+          adjustments:[
+            {casillas:'28',title:'Deducción del 1 % por compras con factura electrónica',value:'10000000',detail:'Calculado sobre compras reportadas.'}
+          ]
+        },
+        guidance:[
+          {key:'other',kind:'fuera_de_alcance',title:'Otros ingresos, deducciones o beneficios por revisar',where:'En Exógena.',action:'Ajusta en MUISCA.',route:'contexto'}
+        ]
+      }
+    }
+  };`);
+  const page=h.run("annualPage(['caso','example','mi-anio'])");
+  assert.match(page,/Sin contador · Base parcial/);
+  assert.match(page,/Tu borrador base para el Formulario 210/);
+  assert.match(page,/>C29</);
+  assert.match(page,/>C32</);
+  assert.match(page,/>C129</);
+  assert.match(page,/Casilla 28/);
+  assert.match(page,/Ajustar en MUISCA/);
+  assert.doesNotMatch(page,/Revisar con contador/);
+  assert.equal(page.match(/class="button primary lime"/g).length,1);
+});
+
+test('Antes de firmar detects double-sum on casilla 32, DIAN 1000 rounding, patrimony drop, and non-labor casillas',()=>{
+  const h=harness(async()=>response(200,{}));
+  assert.equal(h.run("pesos('250,420.55')"),'25042055');
+  assert.equal(h.run("pesos('4,120,310.99')"),'412031099');
+  assert.throws(()=>h.run("pesos('42,850,000')"),/Escribe los valores en pesos/);
+
+  const annual=`{
+    profile:'one',totals:{wages:'7000000000',withholding:'0'},issue:null,
+    intake:{topes:{gross:'7000000000'},signals:{prior_assets:'9500000000',prior_refund:'1500000'},payroll:[]},
+    tax:{step:'resultado',facts:{assets:'8500000000',debts:'420088700'},screening:{status:'ok',criteria:[]},estimate:{kind:'a_favor',amount:'0'},reason:null},
+    certificates:[{id:'c1',kind:'employment_first',confirmed:{issuer_nit:{value:'9001'},gross:{value:'7000000000'},health:{value:'280000000'},pension:{value:'280000000'},withholding:{value:'0'}}}]
+  }`;
+  // Caso 1: doble suma en casilla 32 (bruto + salud/pensión) + redondeo DIAN en deudas 30 + casillas no laborales 74/77 + saldo 131=137
+  const doubleDraft=`{
+    values:{
+      gross:'7560000000',contributions:'560000000',withholding:'0',balance:'1500000',balance_kind:'a_favor',
+      assets:'6000000000',debts:'420100000',non_labor:'1850000000',non_labor_costs:'1200000000',prior_refund:'1500000'
+    },
+    facts:[],meta:{state:'datos_extraidos',formulario:'2110000000001',anio:'2024',anio_coincide:false,titular_coincide:false,values:{gross:'7560000000'}},
+    compared:true
+  }`;
+  const res=h.run(`signCheck(${doubleDraft}, ${annual})`);
+  const byKey=Object.fromEntries(res.allLines.map(line=>[line.key,line]));
+  assert.equal(byKey.gross.double_sum,true);
+  assert.equal(byKey.debts.status,'coincide');
+  assert.equal(byKey.debts.rounded,true);
+  assert.equal(byKey.assets.patrimony_drop,true);
+  assert.equal(byKey.non_labor.status,'alerta');
+  assert.equal(byKey.non_labor_costs.status,'alerta');
+  assert.equal(byKey.balance.prior_refund_explained,true);
+  assert.equal(res.counts.alerta,2);
+  assert.match(res.message,/sumaron esos aportes encima del total bruto/);
+  assert.match(res.message,/rentas no laborales \(casilla 74\)/);
+  assert.match(res.message,/bancarización \(art\. 771-5 E\.T\.\)/);
+  assert.match(res.message,/arrastrado del año anterior en casilla 131/);
+
+  h.run(`snap={case:{id:'example',identity:'1000000001',year:'2025',role:'owner'},user:{id:'u1'},revision:1,review_revision:1,documents:[],annual:${annual}};session={user:{id:'u1'}};`);
+  const formHtml=h.run(`signForm(${doubleDraft})`);
+  assert.match(formHtml,/data-f210-input/);
+  assert.match(formHtml,/data-f210-read/);
+  assert.match(formHtml,/No coincide.*cédula|identificación del PDF no coincide/i);
+  assert.match(formHtml,/El año del PDF \(2024\) no coincide/);
+  const resultHtml=h.run(`signResult(${doubleDraft})`);
+  assert.match(resultHtml,/Coincide · redondeo DIAN/);
+  assert.match(resultHtml,/sumado encima del total de ingresos brutos/);
+  assert.doesNotMatch(resultHtml,/activar revisión DIAN|suele venir bruto/);
+  assert.match(resultHtml,/casilla 131 \(año anterior\)/);
+
+  // Caso 2: guideBalance suma casilla 133 (anticipo), omite saldo si 133 falta, corrige plural en casilla 30 y no cuenta $0 en 74/77 como coincidencia.
+  const advanceAnnual=`{
+    profile:'one',totals:{wages:'7000000000',withholding:'20000000'},issue:null,
+    intake:{topes:{gross:'7000000000'},signals:{},payroll:[]},
+    tax:{
+      step:'revisar',facts:{resident:'yes',iva:'no',first:'yes',other:'yes',debts:'0'},
+      screening:{status:'ok',criteria:[]},estimate:null,reason:null,
+      draft_guide:{status:'ready',lines:[
+        {casilla:'129',value:'50000000'},{casilla:'131',value:'0'},
+        {casilla:'132',value:'20000000'},{casilla:'133',value:'10000000'}
+      ]}
+    },
+    certificates:[{id:'c1',kind:'employment_first',confirmed:{issuer_nit:{value:'9001'},gross:{value:'7000000000'},health:{value:'280000000'},pension:{value:'280000000'},withholding:{value:'20000000'}}}]
+  }`;
+  const advanceDraft=`{
+    values:{gross:'7000000000',contributions:'560000000',withholding:'20000000',balance:'40000000',balance_kind:'a_pagar',
+      debts:'1000000',non_labor:'0',non_labor_costs:'0'},
+    facts:[],meta:null,compared:true
+  }`;
+  const advRes=h.run(`signCheck(${advanceDraft}, ${advanceAnnual})`);
+  const advByKey=Object.fromEntries(advRes.allLines.map(line=>[line.key,line]));
+  assert.equal(advByKey.balance.status,'coincide');
+  assert.equal(advByKey.non_labor.status,'sin_novedad');
+  assert.equal(advByKey.non_labor_costs.status,'sin_novedad');
+  assert.equal(advRes.counts.coincide,4);
+  assert.match(advRes.message,/las deudas \(casilla 30\) son/);
+
+  const pendingAdvanceAnnual=advanceAnnual.replace("{casilla:'133',value:'10000000'}","{casilla:'133',value:null}");
+  const pendingRes=h.run(`signCheck(${advanceDraft}, ${pendingAdvanceAnnual})`);
+  assert.equal(Object.fromEntries(pendingRes.allLines.map(line=>[line.key,line])).balance.status,'sin_soporte');
+});
