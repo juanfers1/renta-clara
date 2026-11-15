@@ -42,6 +42,10 @@ def plain(text):
     return " ".join(unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower().split())
 
 
+def detail_concept(text):
+    return re.sub(r"\s*\(concepto:\s*[0-9]+\)\s*$", "", plain(text))
+
+
 def exogena_preview(case, report):
     if not report:
         return {"state": "pendiente", "payroll": [], "additional": []}
@@ -50,7 +54,7 @@ def exogena_preview(case, report):
         return {"state": "incompatible", "payroll": [], "additional": []}
     groups, additional, bank_rows = {}, [], 0
     for row in extracted["registros"]:
-        concept = plain(row["detalle"])
+        concept = detail_concept(row["detalle"])
         if concept in PAYROLL_DETAILS:
             nit = row.get("reportante_nit")
             # Without a NIT, do not merge different rows based on a display name.

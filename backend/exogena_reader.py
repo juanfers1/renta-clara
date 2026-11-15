@@ -30,19 +30,29 @@ HEADERS = {
     "informacion adicional": "informacion_adicional",
     "uso en la declaracion sugerida": "uso_sugerida",
     "uso en declaracion sugerida": "uso_sugerida",
+    "uso declaracion sugerida": "uso_sugerida",
 }
 REQUIRED_HEADERS = {"reportante_nit", "reportante", "detalle", "valor"}
+
+
+def header_label(value):
+    if not isinstance(value, str):
+        return ""
+    label = unicodedata.normalize("NFKD", " ".join(value.lower().split()))
+    return "".join(char for char in label if not unicodedata.combining(char))
 
 
 def report_columns(values):
     columns = {}
     duplicates = set()
-    for index, value in enumerate(values):
-        if not isinstance(value, str):
+    labels = [header_label(value) for value in values]
+    for index, label in enumerate(labels):
+        if not label:
             continue
-        label = unicodedata.normalize("NFKD", " ".join(value.lower().split()))
-        label = "".join(char for char in label if not unicodedata.combining(char))
-        key = HEADERS.get(label)
+        next_label = labels[index + 1] if index + 1 < len(labels) else ""
+        # Real DIAN workbooks repeat "NIT" for the reported subject right before
+        # "Nombre/Razón Social reportada por el tercero".
+        key = "reportado_nit" if label == "nit" and "reportada por el tercero" in next_label else HEADERS.get(label)
         if key:
             if key in columns:
                 duplicates.add(key)
@@ -51,6 +61,7 @@ def report_columns(values):
         return None
     if duplicates:
         raise ReaderError("El reporte contiene encabezados duplicados. Descarga el Excel original.")
+    columns.pop("reportado_nit", None)
     return columns
 
 
@@ -109,27 +120,30 @@ def read_report(path):
                     raise ReaderError("El reporte supera el límite de filas.")
                 values = [cell.value for cell in row]
                 if columns is None:
-                    if values[0] == "Año al que se refiere la consulta:":
+                    first = header_label(values[0]) if values else ""
+                    if len(values) > 2 and first == "ano al que se refiere la consulta:":
                         year = str(values[2]).strip() if values[2] is not None else None
-                    if values[0] == "Identificación:":
+                    if len(values) > 2 and first == "identificacion:":
                         identity = str(values[2]).strip() if values[2] is not None else None
                     columns = report_columns(values)
                     continue
-                if not values[columns["detalle"]]:
+                if columns["detalle"] >= len(values) or not values[columns["detalle"]]:
                     continue
                 if report_columns(values):
                     raise ReaderError("El reporte contiene más de una tabla de registros.")
-                fields = {key: str(values[index]) if values[index] is not None else ""
+                fields = {key: str(values[index]) if index < len(values) and values[index] is not None else ""
                           for key, index in columns.items() if key != "valor"}
                 limits = {"detalle": 1000, "informacion_adicional": 2000, "reportante": 500,
                           "reportante_nit": 120, "uso_sugerida": 1000}
                 if any(len(value) > limits[key] for key, value in fields.items()):
                     raise ReaderError("El reporte contiene texto demasiado extenso.")
+                if columns["valor"] >= len(row):
+                    raise ReaderError("Hay un valor reportado que no se puede interpretar.")
                 amount = row[columns["valor"]]
                 if amount.data_type == "f" or isinstance(amount.value, bool):
                     raise ReaderError("El reporte contiene una fórmula o valor no admitido.")
                 try:
-                    value = Decimal(str(amount.value))
+                    value = Decimal(str(amount.value).strip())
                     if not value.is_finite() or value < 0:
                         raise ValueError
                 except (InvalidOperation, ValueError):

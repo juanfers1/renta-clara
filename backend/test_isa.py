@@ -369,3 +369,24 @@ class LocalIsaTests(unittest.TestCase):
         self.assertIn("por_aclarar", payload)
         for private in ("Nombre Secreto", "contacto@example.test", "5.000.000"):
             self.assertNotIn(private, payload)
+
+    def test_exogena_preview_handles_dian_concept_suffix(self):
+        report = {
+            "id": "rep-1",
+            "extracted": {
+                "anio": "2025",
+                "titular_coincide": True,
+                "registros": [
+                    {"detalle": "Pagos por salarios (Concepto: 2276)", "valor": "12000000",
+                     "reportante_nit": "900000011", "reportante": "Bosque Ejemplo SAS",
+                     "fuente": {"fila": 16, "valor": "F16"}},
+                    {"detalle": "Saldo cuentas bancarias (Titular Principal)", "valor": "500000",
+                     "reportante_nit": "900000001", "reportante": "Banco Ejemplo",
+                     "fuente": {"fila": 17, "valor": "F17"}},
+                ],
+            },
+        }
+        preview = annual.exogena_preview({"year": "2025"}, report)
+        self.assertEqual(preview["state"], "disponible")
+        self.assertEqual(preview["payroll"][0]["rows"][0]["cents"], "1200000000")
+        self.assertEqual(preview["bank_rows"], 1)

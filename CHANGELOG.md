@@ -8,7 +8,7 @@
 - **Mi año.** El progreso muestra cuatro pasos (Tu año, Certificados, Tu situación y Resultado) y marca los completados. El resultado cierra con «¿Qué sigue?»: descargar el resumen, presentar en la DIAN y guardar la constancia.
 - **Antes de firmar.** Nueva comparación local en la pestaña del navegador (`#/caso/<id>/mi-anio/antes-de-firmar`) para contrastar las cifras ingresadas del borrador del Formulario 210 frente a los certificados confirmados y los salarios reportados en Exógena. Identifica diferencias atribuibles a un certificado faltante y su impacto equivalente en el saldo, mantiene los valores escritos solo en la pestaña sin guardarlos en el servidor y redacta un borrador de mensaje con preguntas concretas para quien preparó la declaración; Isa conserva en este paso la etapa real del caso.
 - **Interfaz.** Correcciones de diseño en la app funcional: navegación móvil, tabla de cifras, enlaces y controles de formulario. Las preguntas de Sí, No y No sé usan tarjetas de opción, y las notas sobre la versión de desarrollo se reúnen al pie de cada página.
-- **Soportes y banco.** El cotejo pendiente lleva a la Exógena o al certificado que requiere atención. Los saldos muestran su celda o página y los controles de reemplazo e historial se consultan desde cada soporte.
+- **Soportes y banco.** El cotejo pendiente lleva a la Exógena o al certificado que requiere atención; el lector de Exógena admite los reportes de la DIAN con doble columna `NIT` (reportante y tercero reportado), `Uso declaración Sugerida` y sufijos `(Concepto: ...)`. Los saldos muestran su celda o página y los controles de reemplazo e historial se consultan desde cada soporte.
 
 ## v0.8.0 · 2026-11-14
 
