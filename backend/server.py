@@ -609,6 +609,9 @@ class Handler(BaseHTTPRequestHandler):
         question, goal, focus, previous, previous_amount, previous_guidance = isa.options(data)
         topic = isa.select_topic(question, goal, focus, previous, case["year"])
         snap = store.snapshot(db, user, case_id)
+        direct = isa.direct_reply(snap, question)
+        if direct:
+            return (200, direct)
         guide = self.server.guide
         if not guide or isa.isa_context.is_mutation_attempt(question):
             return (200, isa.answer(snap, topic, goal, question, previous_amount=previous_amount, previous_guidance=previous_guidance))
@@ -626,6 +629,16 @@ class Handler(BaseHTTPRequestHandler):
         latest = store.snapshot(db, user, case_id)
         if snap["revision"] != latest["revision"] or annual.evidence_stamp(snap) != annual.evidence_stamp(latest):
             return (409, {"error": "Tus soportes cambiaron. Vuelve a preguntar con los datos actualizados."})
+        if model and len(model) == 3:
+            reply = isa.answer(latest, topic, goal, question, previous_amount=previous_amount, previous_guidance=previous_guidance)
+            suggested = isa.GUIDE_QUESTIONS.get(model[2])
+            if suggested and reply["topic"] == "otra" and not reply.get("guidance") and not reply.get("clarification"):
+                reply.update(
+                    text="¿Esta pregunta se parece a lo que quieres revisar? Abajo puedes abrir la guía de Isa sobre ese tema.",
+                    local_ai=True,
+                    followup=suggested,
+                )
+            return (200, reply)
         if model and (not focus or model[0] == focus):
             return (200, isa.answer(latest, model[0], goal, question, model[1], previous_amount, previous_guidance))
         return (200, isa.answer(latest, topic, goal, question, previous_amount=previous_amount, previous_guidance=previous_guidance))

@@ -948,6 +948,38 @@ class MVPTests(unittest.TestCase):
             "previous_guidance": "no_existe",
         })[0], 422)
 
+    def test_isa_suggests_a_reviewed_question_without_inventing_a_case_answer(self):
+        class SuggestingGuide:
+            calls = 0
+
+            def respond(self, *args):
+                self.calls += 1
+                return "otra", "Aclaremos cómo se revisa la residencia fiscal antes de calcular.", "residencia_por_aclarar"
+
+        status, case, _ = self.a.request("/api/cases", {
+            "identity": "1000000001", "year": "2025", "workflow": "exogena", "label": "Isa sintética",
+        })
+        self.assertEqual(status, 201)
+        route = f"/api/cases/{case['id']}/guide-question"
+        self.server.guide = SuggestingGuide()
+        for question in ("Hola", "¿Cuál es mi saldo del año gravable 2026?"):
+            status, direct, _ = self.a.request(route, {"question": question})
+            self.assertEqual(status, 200)
+            self.assertFalse(direct["local_ai"])
+            self.assertNotIn("amount", direct)
+        self.assertEqual(self.server.guide.calls, 0)
+
+        status, suggestion, _ = self.a.request(route, {"question": "¿Y si me mudé a Madrid?"})
+        self.assertEqual(status, 200)
+        self.assertTrue(suggestion["local_ai"])
+        self.assertNotIn("guidance", suggestion)
+        self.assertNotIn("facts", suggestion)
+        self.assertNotIn("amount", suggestion)
+        status, confirmed, _ = self.a.request(route, {"question": suggestion["followup"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(confirmed["guidance"]["id"], "residencia_por_aclarar")
+        self.assertTrue(confirmed["guidance"]["sources"][0]["url"].startswith("https://normograma.dian.gov.co/"))
+
     def test_model_classification_can_correct_free_question_without_overriding_focus(self):
         class ReclassifyingGuide:
             def respond(self, question, goal, focus, previous, topic, guided, *extra):

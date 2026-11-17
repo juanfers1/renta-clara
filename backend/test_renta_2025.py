@@ -215,7 +215,8 @@ class Renta2025Tests(unittest.TestCase):
                        "certificates": full_cert, "intake": intake, "tax": projected},
         }
         html_doc = annual.report(snap, lambda raw: f"$ {int(raw) // 100}").decode("utf-8")
-        self.assertIn("Tu borrador base para el Formulario 210", html_doc)
+        self.assertIn("Borrador base laboral del Formulario 210", html_doc)
+        self.assertIn("<td>29</td><td>Por confirmar</td>", html_doc)
         self.assertIn("Casilla 28", html_doc)
 
         blocked = tax.project(facts, full_cert, {"wages": "2000000000", "withholding": "50000000"},

@@ -325,26 +325,26 @@ def _report_draft_guide(draft, money):
     if draft.get("status") != "ready":
         return f"<p><strong>{html.escape(draft['title'])}:</strong> {html.escape(draft['summary'])}</p>"
     rows = "".join(
-        f"<tr><td>{html.escape(item['casilla'])}</td><th scope='row'>{html.escape(item['label'])}</th>"
-        f"<td>{html.escape(money(item['value']) if item.get('value') is not None else 'Por definir')}</td>"
-        f"<td>{html.escape(item['source'])}</td><td>{html.escape(item['note'])}</td></tr>"
+        f"<tr><th scope='row'>{html.escape(item['label'])}</th><td>{html.escape(item['casilla'])}</td>"
+        f"<td>{html.escape(money(item['value']) if item.get('value') is not None else 'Por confirmar')}</td>"
+        f"<td>{html.escape(item['source'] if item.get('value') is not None else '—')}</td><td>{html.escape(item['note'])}</td></tr>"
         for item in draft.get("lines") or []
     )
     adjustments = draft.get("adjustments") or []
     adj_html = ""
     if adjustments:
         adj_items = "".join(
-            f"<li><strong>Casilla {html.escape(adj['casillas'])} · {html.escape(adj['title'])}</strong>"
+            f"<li><strong>{html.escape(adj['title'])} · Casilla {html.escape(adj['casillas'])}</strong>"
             + (f" ({html.escape(money(adj['value']))})" if adj.get("value") is not None else "")
             + f": {html.escape(adj['detail'])}</li>"
             for adj in adjustments
         )
-        adj_html = f"<h4>Conceptos adicionales por revisar en MUISCA</h4><ul>{adj_items}</ul>"
+        adj_html = f"<h4>Otros conceptos por revisar</h4><ul>{adj_items}</ul>"
     return (
         f"<h3>{html.escape(draft['title'])}</h3>"
         f"<p><strong>{html.escape(draft['summary'])}</strong></p>"
         f"<p><small>{html.escape(draft['disclaimer'])}</small></p>"
-        "<table><thead><tr><th>Casilla</th><th>Concepto</th><th>Importe base</th><th>Origen</th><th>Nota</th></tr></thead>"
+        "<table><thead><tr><th>Concepto</th><th>Casilla</th><th>Importe base</th><th>Origen</th><th>Nota</th></tr></thead>"
         f"<tbody>{rows}</tbody></table>{adj_html}"
     )
 

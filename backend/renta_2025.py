@@ -145,7 +145,7 @@ CONTEXT_GUIDANCE = {
             "kind": "fuera_de_alcance",
             "title": "Responsabilidad de IVA registrada",
             "where": "El cálculo automático actual cubre únicamente asalariados no responsables de IVA.",
-            "action": "Descarga tu resumen con soportes junto con tu RUT y certificados para trabajarlo directamente en MUISCA (o revisarlo con un contador).",
+            "action": "Reúne tu RUT y tus certificados. Puedes llevarlos con el resumen a quien te ayude con la declaración.",
             "route": "contexto",
         },
     },
@@ -161,7 +161,7 @@ CONTEXT_GUIDANCE = {
             "kind": "fuera_de_alcance",
             "title": "Ya declaraste renta en un año anterior",
             "where": "Cuando ya existe una declaración previa, el saldo a favor anterior, el anticipo del año pasado y el patrimonio declarado anterior modifican las casillas 29, 130, 131 y 133 del Formulario 210.",
-            "action": "Descarga tu declaración anterior en la DIAN (Diligenciar y presentar / Consultar declaraciones) para cotejar patrimonio, saldo a favor y anticipos frente al borrador base de abajo antes de firmar en MUISCA.",
+            "action": "Busca tu declaración anterior para revisar el patrimonio, el saldo a favor y el anticipo.",
             "route": "contexto",
         },
     },
@@ -177,7 +177,7 @@ CONTEXT_GUIDANCE = {
             "kind": "fuera_de_alcance",
             "title": "Otros ingresos, deducciones o beneficios por revisar",
             "where": "Conceptos como cesantías, intereses, honorarios, arriendos, dependientes o el beneficio del 1 % por compras ajustan casillas específicas del Formulario 210 más allá de tu parte salarial base.",
-            "action": "Usa el borrador base de abajo como punto de partida con tus cifras del Formulario 220 y ajusta directamente en MUISCA las casillas adicionales con tus extractos y facturas electrónicas.",
+            "action": "Reúne los extractos y certificados que expliquen esos conceptos. El borrador base solo cubre la parte laboral.",
             "route": "contexto",
         },
     },
@@ -248,7 +248,7 @@ BLOCKER_PATTERNS = (
         "kind": "aclarar",
         "title": "Tu Exógena muestra conceptos adicionales al salario",
         "where": "Además de salarios, el Excel reporta saldos de cuentas, movimientos, tarjetas, compras, cesantías o deducciones.",
-        "action": "Revisa las filas de tu Excel en Soportes, descarga los certificados bancarios correspondientes y contrasta esas casillas sobre el borrador base antes de firmar en MUISCA.",
+        "action": "Abre tu Excel en Soportes y reúne los certificados que respalden los datos adicionales.",
         "route": None,
     }),
 )
@@ -264,7 +264,7 @@ def _blocker_guidance(blocker):
         "kind": "aclarar",
         "title": "Hay un punto por revisar en tus soportes",
         "where": blocker,
-        "action": "Abre tus soportes y tu Excel de Exógena para contrastar las cifras directamente antes de presentar en MUISCA.",
+        "action": "Abre tus soportes y tu Excel de Exógena para contrastar las cifras antes de presentar.",
         "route": None,
     }
 
@@ -285,7 +285,7 @@ def _contextual_item(key, variant, intake):
         if clues:
             item["title"] = "Descarga tu declaración de renta anterior"
             item["where"] = f"Tu Exógena reporta {_format_list(clues)} (en DIAN → Diligenciar y presentar / Consultar declaraciones)."
-            item["action"] = "Descarga ese Formulario 210 previo para verificar el patrimonio inicial, anticipos y saldo a favor; abajo ya dejamos ubicadas esas referencias para que las ajustes directamente en MUISCA."
+            item["action"] = "Descarga la declaración anterior para comprobar esos valores y revisar si hay un anticipo pendiente."
     elif key == "other" and variant == "boundary":
         concepts = []
         if signals.get("electronic_benefit"):
@@ -297,7 +297,7 @@ def _contextual_item(key, variant, intake):
             concepts.append("rendimientos o conceptos adicionales en la Exógena")
         if concepts:
             item["where"] = f"En tu Exógena detectamos {_format_list(concepts)}, fuera del cálculo salarial simple."
-            item["action"] = "Reúne los certificados tributarios de bancos y tarjetas, y parte del borrador base de abajo para completar o ajustar esas casillas directamente en MUISCA antes de firmar."
+            item["action"] = "Reúne los certificados tributarios de tus bancos y tarjetas. Úsalos para comprobar los valores que trae el Excel."
     return item
 
 
@@ -306,8 +306,8 @@ def _collect_context_guidance(facts, intake=None):
     boundaries = (
         ("resident", "yes", "Confirma tu residencia fiscal. Esta estimación cubre personas residentes fiscales en Colombia."),
         ("iva", "no", "Revisa en el RUT si eras responsable de IVA. Este cálculo cubre asalariados sin esa responsabilidad."),
-        ("first", "yes", "Una declaración anterior cambia patrimonio inicial, saldo a favor y anticipo; abajo tienes el borrador base para ajustarlo en MUISCA."),
-        ("other", "no", "Tus otros ingresos o beneficios ajustan casillas puntuales; abajo tienes el borrador base calculado con tus certificados laborales."),
+        ("first", "yes", "Revisa el patrimonio, el saldo a favor y el anticipo de tu declaración anterior."),
+        ("other", "no", "Falta revisar ingresos o beneficios que no cubre la base laboral."),
     )
     first_reason = None
     guidance = []
@@ -362,26 +362,25 @@ def _draft_adjustments(facts, intake):
         deduction = min(nearest_cent(Decimal(electronic_base) * Decimal("0.01")), 240 * UVT)
         items.append({
             "casillas": "28",
-            "title": "Deducción del 1 % por compras con factura electrónica (base en casilla 299 de MUISCA)",
+            "title": "Posible deducción por compras con factura electrónica",
             "value": str(deduction),
             "base": str(electronic_base),
             "detail": (
-                f"En MUISCA ingresas el total de compras elegibles en la casilla auxiliar 299 "
-                f"(base reportada en Exógena: {_money_cop(electronic_base)}) y el sistema diligencia "
-                f"automáticamente la casilla 28 con el 1 % ({_money_cop(str(deduction))}, tope 240 UVT = "
-                f"{_money_cop(str(240 * UVT))}). Aplica solo por compras con factura electrónica pagadas "
-                "por medio electrónico sin doble deducción (art. 336 num. 5 E.T.)."
+                f"El Excel reporta compras por {_money_cop(electronic_base)}. Verifica cuáles se pagaron "
+                "por medio electrónico y no se usaron para otra deducción. En el portal de la DIAN, "
+                f"la casilla auxiliar 299 recibe la base elegible y la 28 refleja el 1 %, hasta "
+                f"{_money_cop(str(240 * UVT))} (art. 336 num. 5 E.T.)."
             ),
         })
     if (intake or {}).get("additional") or facts.get("other") in ("yes", "unknown"):
         items.append({
             "casillas": "58 / 59",
-            "title": "Intereses, rendimientos o cesantías (cédula general)",
+            "title": "Intereses, rendimientos o cesantías",
             "value": None,
             "detail": (
                 "Revisa tus certificados tributarios anuales de cuentas, CDTs o billeteras digitales: "
                 "los rendimientos van en casilla 58 y el componente inflacionario no gravado autorizado para 2025 "
-                "se descuenta como INCRNGO en casilla 59. Las cesantías consignadas o pagadas van según certificado del fondo."
+                "se resta en la casilla 59. Comprueba las cesantías con el certificado del fondo."
             ),
         })
     deposits = topes.get("deposits")
@@ -409,8 +408,8 @@ def _draft_guide(facts, entries, source_blockers, intake):
         return {
             "status": "needs_cert_fields",
             "route": "certificados",
-            "title": "Confirma ingresos brutos, salud y pensión para ver tu borrador base",
-            "summary": "Ya confirmaste tus salarios, pero falta confirmar ingresos brutos y aportes en el Formulario 220 para calcular las casillas base del Formulario 210.",
+            "title": "Completa tus certificados para ver la base laboral",
+            "summary": "Falta confirmar los ingresos brutos o los aportes de salud y pensión en tus certificados de trabajo.",
             "disclaimer": None,
             "lines": [],
             "adjustments": [],
@@ -433,7 +432,7 @@ def _draft_guide(facts, entries, source_blockers, intake):
     liquid_value = str(max(0, calc_assets - calc_debts)) if has_patrimony else None
     missing_pat = [casilla for casilla, val in (("29", assets_confirmed), ("30", debts_confirmed)) if val is None]
     liquid_source = (
-        "Calculado base"
+        "Calculado con tus datos"
         if has_patrimony
         else ("Pendiente casillas " + " y ".join(missing_pat) if len(missing_pat) > 1 else f"Pendiente casilla {missing_pat[0]}")
     )
@@ -453,7 +452,7 @@ def _draft_guide(facts, entries, source_blockers, intake):
     lines = [
         {
             "casilla": "29",
-            "label": "Patrimonio bruto al 31 de diciembre",
+            "label": "Tus bienes y saldos al 31 de diciembre",
             "value": assets_confirmed,
             "source": "Confirmado por ti" if assets_confirmed is not None else "Por confirmar",
             "note": (
@@ -483,87 +482,86 @@ def _draft_guide(facts, entries, source_blockers, intake):
         },
         {
             "casilla": "31",
-            "label": "Total patrimonio líquido",
+            "label": "Lo que tienes menos lo que debes",
             "value": liquid_value,
             "source": liquid_source,
             "note": "Casilla 29 menos casilla 30 (mínimo $ 0).",
         },
         {
             "casilla": "32",
-            "label": "Ingresos brutos por rentas de trabajo",
+            "label": "Ingresos de trabajo antes de descuentos",
             "value": base_lines["32"],
-            "source": "Confirmado F220",
-            "note": f"Salarios y prestaciones confirmados en el Formulario 220{rounding_txt}.",
+            "source": "Certificados laborales confirmados",
+            "note": f"Salarios y prestaciones de tus certificados{rounding_txt}.",
         },
         {
             "casilla": "33",
-            "label": "INCRNGO · aportes obligatorios a salud y pensión",
+            "label": "Aportes obligatorios de salud y pensión",
             "value": base_lines["33"],
-            "source": "Confirmado F220",
+            "source": "Certificados laborales confirmados",
             "note": "Suma de aportes obligatorios de salud y pensión del trabajador.",
         },
         {
             "casilla": "36",
-            "label": "Renta exenta laboral del 25 %",
+            "label": "Parte exenta de tus ingresos de trabajo",
             "value": base_lines["36"],
-            "source": "Calculado base",
+            "source": "Cálculo preliminar",
             "note": "25 % sobre el ingreso neto laboral (art. 206 num. 10 E.T., sujeto a topes legales).",
         },
         {
             "casilla": "111",
-            "label": "Base gravable laboral (cédula general)",
+            "label": "Base laboral para calcular el impuesto",
             "value": base_lines["111"],
-            "source": "Calculado base",
+            "source": "Cálculo preliminar",
             "note": f"Si al sumar tus demás rentas la cédula general no supera 1.090 UVT ({threshold_cop}), el impuesto queda en $ 0.",
         },
         {
             "casilla": "129",
-            "label": "Impuesto laboral base (antes de otros conceptos)",
+            "label": "Impuesto estimado sobre tus ingresos de trabajo",
             "value": base_lines["129"],
-            "source": "Calculado base",
+            "source": "Cálculo preliminar",
             "note": "Liquidado solo sobre tus certificados laborales confirmados.",
         },
     ]
     if signals.get("prior_refund") or facts.get("first") == "no":
         lines.append({
             "casilla": "131",
-            "label": "Saldo a favor año anterior sin solicitud de devolución",
+            "label": "Saldo a favor de la declaración anterior",
             "value": signals.get("prior_refund"),
-            "source": "Reportado en Exógena" if signals.get("prior_refund") else "Verificar F210 previo",
+            "source": "Reportado en Exógena" if signals.get("prior_refund") else "Por confirmar",
             "note": (
                 "Coteja tu Formulario 210 de 2024: puedes arrastrarlo aquí únicamente si no pediste devolución ni compensación."
-                if signals.get("prior_refund") else "Si en 2024 tuviste saldo a favor y no solicitaste devolución, trasládalo desde el F210 anterior."
+                if signals.get("prior_refund") else "Busca este valor en tu declaración anterior y revisa si pediste devolución o compensación."
             ),
         })
     lines.extend([
         {
             "casilla": "132",
-            "label": "Total retenciones en la fuente año gravable",
+            "label": "Retenciones que ya te descontaron",
             "value": base_lines["132"],
-            "source": "Confirmado F220",
+            "source": "Certificados laborales confirmados",
             "note": "Retenciones practicadas en tus certificados laborales (agrega otras si tuviste rendimientos o servicios).",
         },
         {
             "casilla": "133",
             "label": "Anticipo para el año siguiente (base laboral)",
             "value": base_lines["133"] if is_first_return else None,
-            "source": "Calculado base" if is_first_return else "Por confirmar",
+            "source": "Cálculo preliminar" if is_first_return else "Por confirmar",
             "note": advance_note,
         },
     ])
     summary = (
-        f"Impuesto laboral base (casilla 129): {_money_cop(base_lines['129'])}"
-        + (f" — tus ingresos laborales quedan por debajo de 1.090 UVT ({threshold_cop})" if base_lines["129"] == "0" else "")
-        + f" · retenciones confirmadas (casilla 132): {_money_cop(base_lines['132'])}."
+        f"Impuesto sobre la parte laboral: {_money_cop(base_lines['129'])}."
+        + f" Retenciones confirmadas: {_money_cop(base_lines['132'])}."
     )
     return {
         "status": "ready",
         "route": None,
-        "title": "Tu borrador base para el Formulario 210 (para llenar en MUISCA)",
+        "title": "Borrador base laboral del Formulario 210",
         "summary": summary,
         "disclaimer": (
-            "Es un borrador de trabajo armado solo con lo confirmado en tu Formulario 220 y las pistas de tu Exógena; "
-            "no liquida automáticamente intereses bancarios, patrimonio real al cierre ni beneficios adicionales."
+            "Base parcial. Usa tus certificados laborales y referencias de la Exógena. "
+            "Falta revisar otros ingresos, bienes al cierre y beneficios que puedan aplicar."
         ),
         "lines": lines,
         "adjustments": _draft_adjustments(facts, intake),

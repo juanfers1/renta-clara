@@ -117,6 +117,63 @@ class ConversationTests(unittest.TestCase):
             self.assertIn("2024", reply["text"])
             self.assertIn("sin verificar", reply["text"])
 
+    def test_identity_and_questions_about_another_tax_year_stay_separate_from_case_facts(self):
+        snap = self.snapshot()
+        for question in ("Hola, Isa", "¿Quién eres?", "¿Tienes toda la información de la DIAN?"):
+            with self.subTest(question=question):
+                reply = isa.answer(snap, "resultado", "contador", question)
+                self.assertIn("Soy Isa, la guía de Renta Clara", reply["text"])
+                self.assertNotIn("facts", reply)
+                self.assertNotIn("amount", reply)
+                self.assertNotIn("handoff", reply)
+
+        for question in (
+            "¿Cuál es mi saldo del año gravable 2026?",
+            "¿Cómo corrijo la Exógena del período gravable 2024?",
+            "¿Qué dice la DIAN para AG2024?",
+        ):
+            with self.subTest(question=question):
+                reply = isa.answer(snap, "resultado", "preparar", question, previous_guidance="rut_y_firma")
+                self.assertIn("este caso es de 2025", reply["text"])
+                for field in ("guidance", "reference", "amount", "sources", "facts"):
+                    self.assertNotIn(field, reply)
+
+        filing_question = "¿Cómo presento el año gravable 2025 en 2026?"
+        reply = isa.answer(snap, "otra", "dian", filing_question)
+        self.assertEqual(reply["guidance"]["id"], "presentacion_oficial")
+
+    def test_before_signing_suggestion_explains_scope_without_using_in_memory_draft_figures(self):
+        reply = isa.answer(self.snapshot(), "resultado", "preparar", "¿Qué cifras compara este paso del borrador?")
+        self.assertIn("Cifras por revisar", reply["text"])
+        self.assertIn("No puedo ver desde este chat el PDF", reply["text"])
+        self.assertTrue({"facts", "amount", "guidance"}.isdisjoint(reply))
+
+    def test_case_cards_describe_one_or_two_confirmed_certificates_naturally(self):
+        for count, expected in ((1, "1 confirmado"), (2, "2 confirmados")):
+            with self.subTest(count=count):
+                snap = self.snapshot()
+                snap["annual"]["certificates"] = snap["annual"]["certificates"][:count]
+                ctx = isa_context.case_context(snap)
+                card = isa_context.fact_cards(ctx, "retenciones")[0]
+                self.assertEqual(card["value"].split(" · ")[0], expected)
+
+    def test_reviewed_guide_questions_reach_their_source_and_exogena_explains_correction(self):
+        snap = self.snapshot()
+        snap["exogena_comparison"] = {"comparable": False, "reason": "Faltan soportes."}
+        for expected, question in isa.GUIDE_QUESTIONS.items():
+            with self.subTest(question=question):
+                topic = isa.select_topic(question, "preparar", None, None)
+                reply = isa.answer(snap, topic, "preparar", question)
+                self.assertEqual(reply["guidance"]["id"], expected)
+                self.assertTrue(reply["guidance"]["sources"])
+                self.assertNotIn("amount", reply)
+                if expected == "exogena_reporte_terceros":
+                    self.assertIn("solicita la corrección al banco, empleador o persona que reportó", reply["text"])
+                    simpler = isa.answer(snap, "exogena", "preparar", "No entiendo", previous_guidance=expected)
+                    self.assertTrue(simpler["simplified"])
+                    self.assertIn("pides la corrección", simpler["text"])
+                    self.assertEqual(simpler["guidance"]["sources"], reply["guidance"]["sources"])
+
     def test_concept_questions_retrieve_dian_citations_and_connect_case_state(self):
         snap = self.snapshot()
         snap["case"] = {"year": "2025"}
@@ -322,6 +379,29 @@ class ConversationTests(unittest.TestCase):
 
 
 class LocalIsaTests(unittest.TestCase):
+    def test_suggested_guide_must_be_one_of_the_public_entries_sent_to_the_model(self):
+        guide = isa.LocalGuide(8915, "demo-qwen")
+        state = {"intake": {"state": "pendiente"}, "tax": {"step": "contexto"}}
+        sanitized = {"anio": "2025", "por_aclarar": ["resident"], "dato_privado": "No incluir"}
+        answer = {"tema": "otra", "orientacion": "Aclaremos cómo se revisa la residencia fiscal antes de calcular.",
+                  "guia_sugerida": "residencia_por_aclarar"}
+
+        def reply(data):
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(data)}}]}).encode())
+
+        question = "¿Y si me mudé a Madrid? prueba@example.test"
+        with patch.object(guide.opener, "open", return_value=reply(answer)) as call:
+            result = guide.respond(question, "preparar", None, None, "otra", state, sanitized)
+        self.assertEqual(result, (answer["tema"], answer["orientacion"], answer["guia_sugerida"]))
+        sent = json.loads(json.loads(call.call_args.args[0].data)["messages"][1]["content"])
+        self.assertIn("permanencia", sent["guias_disponibles"][answer["guia_sugerida"]])
+        self.assertNotIn("dato_privado", sent)
+        self.assertNotIn("prueba@example.test", sent["pregunta"])
+        for invalid in ("guia_inexistente", "https://dian.example", ["residencia_por_aclarar"]):
+            with self.subTest(invalid=invalid):
+                with patch.object(guide.opener, "open", return_value=reply({**answer, "guia_sugerida": invalid})):
+                    self.assertIsNone(guide.respond(question, "preparar", None, None, "otra", state, sanitized))
+
     def test_only_current_question_and_minimal_context_are_sent(self):
         guide = isa.LocalGuide(8915, "demo-qwen")
         state = {"intake": {"state": "disponible", "name": "dato privado de prueba"},
