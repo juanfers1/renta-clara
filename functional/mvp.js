@@ -189,6 +189,7 @@ const isaQuestions={
   resultado:'¿Cómo se calculó mi saldo estimado?',
   retenciones:'¿De dónde salen mis retenciones?',
 };
+const isaSignStarters=['¿Qué cifras compara este paso del borrador?','¿Cómo reviso las retenciones del borrador?'];
 const isaStarters=[
   ['¿Qué es la Exógena?','¿Qué me falta para avanzar?'],
   ['¿Qué muestran mis certificados de trabajo?','¿Qué me falta por confirmar?'],
@@ -254,13 +255,13 @@ function isaFactsMarkup(facts){
   }).join('')}</ul>`;
 }
 
-function isaGuidanceMarkup(guidance){
+function isaGuidanceMarkup(guidance,text){
   if(!guidance||!Array.isArray(guidance.sources))return '';
   const links=guidance.sources.filter(src=>typeof src?.url==='string'&&src.url.startsWith('https://'));
   return `<section class="isa-guidance" aria-label="Referencia DIAN">
     <small class="isa-guidance-meta">Referencia DIAN${guidance.scope?' · '+esc(guidance.scope):''}${guidance.reviewed_on?' · Revisado '+esc(guidance.reviewed_on):''}</small>
     <p class="isa-guidance-title"><strong>${esc(guidance.title||'')}</strong></p>
-    ${guidance.summary?`<p class="isa-guidance-summary">${esc(guidance.summary)}</p>`:''}
+    ${guidance.summary&&!text.startsWith(guidance.summary)?`<p class="isa-guidance-summary">${esc(guidance.summary)}</p>`:''}
     ${links.length?`<ul class="isa-guidance-sources">${links.map(src=>
       `<li><a class="mvp-link" href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.title||'DIAN')} · ${esc(src.section||'Sección')}</a></li>`
     ).join('')}</ul>`:''}
@@ -277,13 +278,14 @@ function isaReply(question,result){
       <p>${esc(result.text)}</p>${result.amount!=null?`<strong class="isa-amount">${money(result.amount)}</strong>`:''}
       ${result.breakdown?`<dl class="isa-facts">${result.breakdown.map(({label,amount})=>
         `<div><dt>${esc(label)}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>`:''}
-      ${isaFactsMarkup(result.facts)}
       <div class="annual-sources isa-sources">${(result.sources||[]).map((source,i)=>
         `<button type="button" class="mvp-link quiet-button" data-source="${source.id}" data-key="${source.key}" data-page="${source.page}">${esc(source.label||'Empleo '+(i+1))} · página ${source.page}${source.amount!=null?' · '+money(source.amount):''}</button>`).join('')}
         ${result.spreadsheet?`<a class="mvp-link" href="/api/exogena/${result.spreadsheet.id}/file" download>${esc(result.spreadsheet.cell)} · Excel</a>`:''}
         ${(result.reports||[]).map(row=>`<a class="mvp-link" href="/api/exogena/${row.id}/file" download>${esc(row.name)} · ${esc(row.cell)}${row.amount!=null?' · '+money(row.amount):''}</a>`).join('')}
       </div>
-      ${isaGuidanceMarkup(result.guidance)}
+      ${isaGuidanceMarkup(result.guidance,result.text)}
+      ${isaFactsMarkup(result.facts?.slice(0,1))}
+      ${result.facts?.length>1?`<details class="isa-more-facts annual-disclosure"><summary>Más datos del caso (${result.facts.length-1})</summary>${isaFactsMarkup(result.facts.slice(1))}</details>`:''}
       ${result.handoff?`<div class="isa-handoff"><p><strong>Para conversar con tu contador</strong></p>
         <p>${esc(result.handoff.status)}</p><p>${esc(result.handoff.question)}</p>
         <button type="button" class="mvp-link quiet-button" data-isa-copy="${esc(result.handoff.question)}">Copiar pregunta</button></div>`:''}
@@ -292,13 +294,13 @@ function isaReply(question,result){
     </div>`;
 }
 
-function isaSuggestions(stage,goal,topic,simplified=false,followup=null,hasGuidance=false){
-  let questions=isaFollowups[topic]??(goal==='preparar'?isaStarters[stage]:[isaGoals[goal][1],isaStarters[stage][0]]);
+function isaSuggestions(stage,goal,topic,simplified=false,followup=null,hasGuidance=false,signPage=false){
+  let questions=signPage?isaSignStarters:isaFollowups[topic]??(goal==='preparar'?isaStarters[stage]:[isaGoals[goal][1],isaStarters[stage][0]]);
   const canSimplify=!simplified&&(['resultado','retenciones','empleadores','banco','exogena'].includes(topic)||hasGuidance);
   if(canSimplify){
     questions=[questions[0],'Explícamelo más fácil'];
   }
-  if(typeof followup==='string'&&followup.trim()){
+  if(!signPage&&typeof followup==='string'&&followup.trim()){
     const clean=followup.trim();
     const tail=questions.filter(item=>item!==clean);
     questions=canSimplify
@@ -316,20 +318,20 @@ function isaLauncher(){
     <p>Elige una pregunta sobre este paso o escribe la tuya.</p>${isaOpenButton()}</section>`;
 }
 
-function isaPanel(stage){
+function isaPanel(stage,signPage=false){
   const {goal='preparar',turns=[]}=isaChat??{};
-  return `<dialog id="isa-dialog" class="isa-dialog" aria-labelledby="isa-title" data-stage="${stage}">
+  return `<dialog id="isa-dialog" class="isa-dialog" aria-labelledby="isa-title" data-stage="${stage}"${signPage?' data-sign-page':''}>
     <header class="isa-header">
       <div class="isa-heading"><span class="isa-avatar" aria-hidden="true">I</span>
-        <div><h2 id="isa-title">Isa</h2><span>Asistente de Renta Clara</span></div></div>
+        <div><h2 id="isa-title">Isa</h2><span>Tu guía en Renta Clara</span></div></div>
       <button class="mvp-link quiet-button isa-close" type="button" data-isa-close autofocus>Cerrar</button>
     </header>
     <div class="isa-conversation">
-      <p class="isa-intro"${turns.length?' hidden':''}>Hola, soy Isa. Te ayudo a entender cada punto de tu caso, distinguir qué ya está confirmado y revisar las fuentes oficiales de la DIAN.</p>
+      <p class="isa-intro"${turns.length?' hidden':''}>Hola, soy Isa. Te ayudo a entender de dónde salen tus cifras y qué revisar primero. Mis guías de la DIAN cubren temas del año gravable ${esc(snap.case.year)}.</p>
       <ol class="isa-thread" aria-label="Conversación con Isa">${turns.map(({question,result})=>`<li class="isa-turn">${isaReply(question,result)}</li>`).join('')}</ol>
     </div>
     <div class="isa-compose">
-      <div class="isa-suggestions" role="group" aria-label="Preguntas sugeridas">${isaSuggestions(stage,goal,turns.at(-1)?.result.topic,turns.at(-1)?.result.simplified,turns.at(-1)?.result.followup,Boolean(turns.at(-1)?.result.guidance))}</div>
+      <div class="isa-suggestions" role="group" aria-label="Preguntas sugeridas">${isaSuggestions(stage,goal,turns.at(-1)?.result.topic,turns.at(-1)?.result.simplified,turns.at(-1)?.result.followup,Boolean(turns.at(-1)?.result.guidance),signPage)}</div>
       <form class="mvp-form isa-form" data-form="guide-question">
         <label class="sr-only" for="isa-question">Tu pregunta</label>
         <input id="isa-question" name="question" placeholder="Escribe tu pregunta" minlength="3" maxlength="300" required autocomplete="off" enterkeyhint="send">
@@ -359,7 +361,7 @@ function openIsa(trigger){
     const conversation=panel.querySelector('.isa-conversation');
     const suggestions=panel.querySelector('.isa-suggestions');
     if(!suggestions.childElementCount){
-      suggestions.innerHTML=isaSuggestions(Number(panel.dataset.stage),isaChat?.goal||'preparar');
+      suggestions.innerHTML=isaSuggestions(Number(panel.dataset.stage),isaChat?.goal||'preparar',undefined,false,null,false,panel.hasAttribute('data-sign-page'));
       panel.querySelector('.isa-intro').hidden=false;
     }
     conversation.scrollTop=conversation.scrollHeight;
@@ -436,9 +438,9 @@ function annualFields(doc, editing, onlyTax){
       <a class="mvp-link" href="${href('mi-anio/cambiar/'+doc.kind)}">Usar otro PDF</a></div>`;
 }
 
-function annualSources(key){
-  return snap.annual.certificates.filter(doc=>doc.confirmed?.[key]).map((doc,i)=>
-    `<button type="button" class="mvp-link quiet-button" data-source="${doc.id}" data-key="${key}" data-page="${doc.confirmed[key].page}" aria-label="${employmentLabels[key]}, empleo ${i+1}, página ${doc.confirmed[key].page}">Empleo ${i+1} · página ${doc.confirmed[key].page}</button>`).join('');
+function annualSources(key,label=''){
+  return snap.annual.certificates.map((doc,i)=>doc.confirmed?.[key]?
+    `<button type="button" class="mvp-link quiet-button" data-source="${doc.id}" data-key="${key}" data-page="${doc.confirmed[key].page}" aria-label="${employmentLabels[key]}, empleo ${i+1}, página ${doc.confirmed[key].page}">${label?label+' · ':''}Empleo ${i+1} · página ${doc.confirmed[key].page}</button>`:'').join('');
 }
 
 function annualResult(totals){
@@ -510,25 +512,25 @@ function annualTaxDownload(){
     <p class="mvp-status">${hasCertificates?'Incluye el resumen y tus certificados laborales confirmados.':'Incluye el resumen de los datos identificados en el Excel.'} Tú decides con quién compartirlo.</p>`;
 }
 
-function annualNextSteps(receipt, secondaryAction=false){
+function annualNextSteps(receipt,{hasEstimate=false,blocked=false,hasPrimary=false}={}){
   const hasCertificates=snap.annual.certificates.some(doc=>doc.confirmed);
-  const downloadClass=secondaryAction?'button secondary':'button primary lime';
+  const downloadClass=hasPrimary?'button secondary':'button primary lime';
   return `<section class="annual-next" aria-labelledby="annual-next-title">
     <h3 id="annual-next-title">¿Qué sigue?</h3>
-    <p>Renta Clara te ayuda a preparar y entender. La declaración se presenta en la DIAN. Tu avance queda guardado en este caso.</p>
+    <p>${blocked?'Resuelve primero lo que queda por revisar. Puedes compartir el avance con quien te ayuda.':'Tu avance queda guardado. La presentación se hace en la DIAN.'}</p>
     <ul>
-      <li><div><strong>Descarga tu resumen</strong>
+      ${hasEstimate?'':`<li><div><strong>Descarga tu avance</strong>
         <span>${hasCertificates?'Incluye el resumen y tus certificados laborales confirmados.':'Incluye el resumen de los datos identificados en el Excel.'} Te sirve para diligenciar o para llevarlo a tu contador. Tú decides con quién compartirlo.</span></div>
-        <a class="${downloadClass}" href="/api/cases/${snap.case.id}/annual-package" download>Descargar resumen con soportes</a></li>
+        <a class="${downloadClass}" href="/api/cases/${snap.case.id}/annual-package" download>Descargar resumen con soportes</a></li>`}
       <li><div><strong>¿Te la preparó otra persona?</strong>
         <span>Compara el borrador con tus certificados antes de firmar y llévate las preguntas listas.</span></div>
         <a class="button secondary" href="${href('mi-anio/antes-de-firmar')}">Revisar un borrador</a></li>
-      <li><div><strong>Presenta en la DIAN</strong>
+      ${blocked?'':`<li><div><strong>Presenta en la DIAN</strong>
         <span>La guía oficial explica cómo diligenciar, firmar y presentar la declaración.</span></div>
-        <a class="button secondary" href="${annualDian}como-hacer-su-declaracion/" target="_blank" rel="noopener noreferrer">Cómo presentar en la DIAN <span aria-hidden="true">↗</span></a></li>
-      <li><div><strong>${receipt?'Tu constancia':'Guarda tu constancia'}</strong>
+        <a class="button secondary" href="${annualDian}como-hacer-su-declaracion/" target="_blank" rel="noopener noreferrer">Cómo presentar en la DIAN <span aria-hidden="true">↗</span></a></li>`}
+      ${blocked&&!receipt?'':`<li><div><strong>${receipt?'Tu constancia':'Guarda tu constancia'}</strong>
         <span>${receipt?'Guardaste un PDF de constancia. La presentación está sin comprobar.':'Cuando la hayas presentado, guarda aquí el PDF que te entregue la DIAN.'}</span></div>
-        <a class="button secondary" href="${href('mi-anio/constancia')}">${receipt?'Ver mi constancia':'Guardar constancia'}</a></li>
+        <a class="button secondary" href="${href('mi-anio/constancia')}">${receipt?'Ver mi constancia':'Guardar constancia'}</a></li>`}
     </ul></section>`;
 }
 
@@ -575,7 +577,7 @@ function pesos(text){
 function syncSign(){
   if(!session.user||!snap?.annual||!isOwner()){signDraft=null;return null;}
   const key=session.user.id+':'+snap.case.id;
-  if(signDraft?.key!==key)signDraft={key,values:{},facts:[],meta:null,compared:false};
+  if(signDraft?.key!==key)signDraft={key,mode:null,values:{},facts:[],compared:false};
   return signDraft;
 }
 
@@ -717,48 +719,74 @@ function signCheck(draft,annual){
     }};
 }
 
-function signUploadBanner(draft){
-  const meta=draft.meta;
-  if(!meta)return '';
-  const items=[];
-  if(meta.state==='requiere_manual')return `<p class="mvp-notice">${esc(meta.notice)}</p>`;
-  const count=Object.keys(meta.values??{}).filter(key=>key!=='balance_kind'&&meta.values[key]!=null).length;
-  items.push(`<p class="mvp-notice"><strong>Formulario 210 ${meta.formulario?'Nº '+esc(meta.formulario):''} leído en memoria:</strong> precargamos ${count} cifras${meta.anio?' (año '+esc(meta.anio)+')':''}. Revísalas antes de comparar; ni el PDF ni estas cifras se guardan en el servidor.</p>`);
-  if(meta.anio_coincide===false)items.push(`<p class="mvp-error" role="alert">El año del PDF (${esc(meta.anio)}) no coincide con este caso (${esc(snap.case.year)}).</p>`);
-  if(meta.titular_coincide===false)items.push('<p class="mvp-error" role="alert">La identificación del PDF no coincide con la cédula de este caso.</p>');
-  return items.join('');
+const signPrivacy='<p class="mvp-status">El PDF y las cifras del borrador no se guardan en el expediente.</p>';
+const signStep=(step,label)=>`<p class="sign-step">Paso ${step} de 3 · ${label}</p>`;
+const signBack=(label='Cambiar método')=>`<button type="button" class="mvp-link quiet-button" data-sign-mode="choose">${label}</button>`;
+const signAmountKeys=[...signLines,...signOptionalLines].map(([key])=>key);
+
+function signFactOptions(draft){
+  return `<details class="sign-more"><summary>Cosas que solo tú sabes${draft.facts.length?' ('+draft.facts.length+')':''}</summary>
+    <fieldset class="sign-more-fields"><legend class="sr-only">Situaciones para consultar con quien preparó tu borrador</legend>
+      <p class="mvp-status">Marca lo que te pasó en ${esc(snap.case.year)}. Sirve para preparar preguntas.</p>
+      ${signFacts.map(([id,label])=>`<label class="checkbox-label"><input type="checkbox" name="fact" value="${id}" ${draft.facts.includes(id)?'checked':''}><span>${label}</span></label>`).join('')}
+    </fieldset></details>`;
 }
 
 function signForm(draft){
-  const sample=snap.case.identity==='1000000001'&&snap.case.year==='2025';
-  const value=key=>draft.values[key]==null?'':esc(money(draft.values[key]).replace(/^\$ /,''));
-  const hasOptional=signOptionalLines.some(([key])=>draft.values[key]!=null);
-  return `<p>¿Tienes una declaración preliminar (propia, de un contador o de otra herramienta)? Sube el PDF o escribe las cifras para compararlas con tus certificados sin guardar el borrador en el servidor.</p>
-    <div class="sign-upload-box">
-      <label for="sign-f210-file"><strong>Cargar PDF preliminar del Formulario 210</strong> (opcional)</label>
-      <p class="mvp-status">Lee automáticamente las casillas en formato estándar DIAN sin guardar el archivo ni sus montos.</p>
-      <div class="sign-upload-controls">
-        <input id="sign-f210-file" type="file" accept="application/pdf,.pdf" data-f210-input>
-        <button type="button" class="button secondary" data-f210-read>Leer PDF del borrador</button>
-      </div>
-      <div id="sign-upload-feedback" aria-live="polite">${signUploadBanner(draft)}</div>
-    </div>
+  if(!draft.mode){
+    const sample=snap.case.identity==='1000000001'&&snap.case.year==='2025';
+    return `${signStep(1,'Elige cómo empezar')}<p>Compara el borrador que vas a firmar con tus soportes.</p>
+      <form class="mvp-form sign-form" data-form="sign-start">
+        <fieldset><legend class="sr-only">Cómo quieres ingresar tu borrador</legend><div class="sign-methods">
+          <label class="checkbox-label"><input type="radio" name="method" value="pdf" required ${draft.lastMethod!=='manual'?'checked':''}><span><strong>Tengo el PDF del Formulario 210</strong><small>Lee las cifras del borrador que recibiste.</small></span></label>
+          <label class="checkbox-label"><input type="radio" name="method" value="manual" required ${draft.lastMethod==='manual'?'checked':''}><span><strong>Voy a escribir las cifras</strong><small>Ten tu borrador a mano para ver los valores.</small></span></label>
+        </div></fieldset>
+        <button class="button primary lime" type="submit">Continuar</button>
+      </form>
+      ${sample?'<div class="annual-secondary"><button type="button" class="mvp-link quiet-button" data-sign-sample>Usar el borrador de ejemplo</button></div>':''}${signPrivacy}`;
+  }
+  if(draft.mode==='pdf'){
+    return `${signStep(2,'Carga tu borrador')}<p>Elige el PDF preliminar del Formulario 210 de este caso.</p>
+      <form class="mvp-form sign-form" data-form="sign-upload">
+        <label>PDF del borrador<input name="file" type="file" accept="application/pdf,.pdf" data-f210-input required></label>
+        <button type="submit" class="button primary lime" data-f210-read>Leer PDF del borrador</button>
+      </form>
+      <div class="annual-secondary">${signBack()}<button type="button" class="mvp-link quiet-button" data-sign-mode="manual">Escribir las cifras</button></div>
+      ${signPrivacy}`;
+  }
+  const value=key=>esc(draft.raw?.[key]??(draft.values[key]==null?'':money(draft.values[key]).replace(/^\$ /,'')));
+  if(draft.mode==='review'){
+    const rows=lines=>lines.map(([key,casilla,label])=>`<div><dt>${label}<small>Casilla ${key==='balance'?(draft.values.balance_kind==='a_favor'?'137 · a favor':'136 · a pagar'):casilla}</small></dt>
+      <dd>${draft.values[key]==null?'Sin dato':money(draft.values[key])}</dd></div>`).join('');
+    const extras=signOptionalLines.filter(([key])=>draft.values[key]!=null);
+    return `${signStep(2,'Revisa las cifras leídas')}<p>Contrasta estos valores con tu PDF antes de comparar con tus soportes.</p>
+      <form class="mvp-form sign-form" data-form="sign-check" data-sign-readings>
+        <dl class="sign-values sign-pdf-values">${rows(signLines)}</dl>
+        ${extras.length?`<details class="sign-more"><summary>Más cifras leídas (${extras.length})</summary><dl class="sign-values sign-pdf-values sign-more-fields">${rows(extras)}</dl></details>`:''}
+        <div class="sign-actions"><button class="button primary lime" type="submit">Comparar con mis soportes</button>
+          <button type="button" class="mvp-link quiet-button" data-sign-mode="manual">Corregir las cifras</button></div>
+        ${signFactOptions(draft)}
+      </form>
+      <div class="annual-secondary">${signBack()}</div>${signPrivacy}`;
+  }
+  const balanceKind=draft.raw?.balance_kind??draft.values.balance_kind;
+  return `${signStep(2,'Escribe las cifras')}
+    ${draft.notice?`<p class="mvp-notice" role="status">${esc(draft.notice)}</p>`:''}
+    <p>Busca estos valores en tu borrador. Si una cifra es cero, escribe 0.</p>
     <form class="mvp-form sign-form" data-form="sign-check">
       ${signLines.slice(0,3).map(([key,casilla,label])=>`<label>${label}<small>Casilla ${casilla} del formulario${key==='contributions'?'. Puedes dejarla vacía.':''}</small>
         <input name="${key}" inputmode="decimal" maxlength="32" placeholder="En pesos" value="${value(key)}" ${key==='contributions'?'':'required'}></label>`).join('')}
       <fieldset class="annual-choice"><legend>¿Cómo termina el borrador?<small>Casilla 136 (saldo a pagar) o casilla 137 (saldo a favor).</small></legend>
         <div class="annual-choice-options sign-kind">${[['a_favor','Saldo a favor'],['a_pagar','Saldo a pagar']].map(([id,name])=>
-          `<label class="checkbox-label"><input type="radio" name="balance_kind" value="${id}" required ${draft.values.balance_kind===id?'checked':''}><span>${name}</span></label>`).join('')}</div></fieldset>
+          `<label class="checkbox-label"><input type="radio" name="balance_kind" value="${id}" required ${balanceKind===id?'checked':''}><span>${name}</span></label>`).join('')}</div></fieldset>
       <label>Valor de ese saldo<input name="balance" inputmode="decimal" maxlength="32" placeholder="En pesos" value="${value('balance')}" required></label>
-      <details class="sign-more" ${hasOptional?'open':''}><summary>Más casillas del Formulario 210 (patrimonio, deudas, no laborales y saldo anterior)</summary>
+      <details class="sign-more"><summary>Más cifras del borrador</summary>
         <div class="sign-more-fields">${signOptionalLines.map(([key,casilla,label])=>`<label>${label}<small>Casilla ${casilla} (opcional)</small>
           <input name="${key}" inputmode="decimal" maxlength="32" placeholder="En pesos" value="${value(key)}"></label>`).join('')}</div></details>
-      <fieldset><legend>Cosas que solo tú sabes<small>Marca lo que te pasó en ${esc(snap.case.year)}. Sirve para preguntar; la app no decide si aplica.</small></legend>
-        ${signFacts.map(([id,label])=>`<label class="checkbox-label"><input type="checkbox" name="fact" value="${id}" ${draft.facts.includes(id)?'checked':''}><span>${label}</span></label>`).join('')}</fieldset>
+      ${signFactOptions(draft)}
       <button class="button primary lime" type="submit">Comparar con mis soportes</button>
     </form>
-    ${sample?'<div class="annual-secondary"><button type="button" class="mvp-link quiet-button" data-sign-sample>Usar el borrador de ejemplo</button></div>':''}
-    <p class="mvp-status">Estas cifras se quedan en esta pestaña. Ni el PDF ni las cifras del borrador se guardan en el servidor.</p>`;
+    <div class="annual-secondary">${signBack()}</div>${signPrivacy}`;
 }
 
 function signResult(draft){
@@ -766,10 +794,11 @@ function signResult(draft){
   const visibleLines=[...result.lines,...result.optionalLines.filter(line=>line.draft!==null)];
   const show=(line,value)=>line.key==='balance'?money(value<0n?-value:value)+(value<0n?' a favor':value>0n?' a pagar':''):money(value);
   const badge={coincide:['sign-ok','Coincide'],difiere:['sign-diff','No coincide'],alerta:['sign-diff','Requiere revisión'],sin_novedad:['sign-none','En cero'],sin_soporte:['sign-none','Sin soporte para comparar'],sin_dato:['sign-none','No la escribiste']};
+  const unsupported=visibleLines.filter(line=>line.status==='sin_soporte').length;
   const summary=[counts.coincide?`${counts.coincide} ${counts.coincide===1?'cifra coincide':'cifras coinciden'}`:'',
     counts.difiere?`${counts.difiere} no ${counts.difiere===1?'coincide':'coinciden'}`:'',
     counts.alerta?`${counts.alerta} ${counts.alerta===1?'casilla requiere revisión':'casillas requieren revisión'}`:'',
-    counts.sin_soporte?`${counts.sin_soporte} sin soporte para comparar`:''].filter(Boolean).join(' · ');
+    unsupported?`${unsupported} sin soporte para comparar`:''].filter(Boolean).join(' · ');
   const sourceKey={gross:'gross',contributions:'health',withholding:'withholding'};
   const originLabel=line=>{
     if(line.key==='balance')return snap.annual.tax?.estimate?'Estimación de Renta Clara':'Base laboral de Mi año';
@@ -798,28 +827,40 @@ function signResult(draft){
     if(line.optional)return 'Revisa con el documento soporte o certificado al 31 de diciembre si el valor tomado en el borrador es exacto.';
     return 'La diferencia no es igual a ningún certificado. Vale la pena preguntar de dónde sale.';
   };
-  return `${signUploadBanner(draft)}<p class="sign-summary" role="status"><strong>${summary||'Todavía no hay cifras para comparar.'}</strong></p>
-    <ul class="sign-lines">${visibleLines.map(line=>{
+  const intake=snap.annual.intake;
+  const reportedSources=intake?.report_id?(intake.payroll??[]).flatMap(group=>group.rows.map(row=>
+    row.cell?`<a class="mvp-link" href="/api/exogena/${esc(intake.report_id)}/file" download>Excel · Reporte!${esc(row.cell)}<span class="sr-only"> · ${esc(group.name)}</span></a>`:''
+  )).join(''):'';
+  const renderLine=line=>{
       const gap=line.delta===null?null:line.delta<0n?-line.delta:line.delta;
       const hint=lineHint(line);
       const badgeLabel=line.rounded?'Coincide · redondeo DIAN':badge[line.status][1]+(gap!==null?' · '+money(gap):'');
-      return `<li class="sign-line ${badge[line.status][0]}"><div class="sign-line-head"><h3>${line.label}</h3>
+      return `<li class="sign-line ${badge[line.status][0]}"><div class="sign-line-head"><strong>${line.label}</strong>
         <span class="sign-badge">${badgeLabel}</span></div>
         <p class="mvp-status">${line.meaning}${line.casilla?' Casilla '+line.casilla+'.':''}</p>
-        <dl class="annual-values"><div><dt>En el borrador</dt><dd>${line.draft===null?'Sin dato':show(line,line.draft)}</dd></div>
+        <dl class="sign-values"><div><dt>En el borrador</dt><dd>${line.draft===null?'Sin dato':show(line,line.draft)}</dd></div>
           <div><dt>${originLabel(line)}</dt><dd>${line.supported===null?((line.key==='non_labor'||line.key==='non_labor_costs')?'Solo ingresos laborales':'Sin dato'):show(line,line.supported)}</dd></div>
-          ${line.reported!==null?`<div><dt>Salarios reportados a la DIAN</dt><dd>${money(line.reported)}</dd></div>`:''}</dl>
+          ${line.reported!==null?`<div><dt>Salarios reportados a la DIAN</dt><dd>${money(line.reported)}</dd>${reportedSources?`<dd class="sign-report-sources">${reportedSources}</dd>`:''}</div>`:''}</dl>
         ${hint?`<p class="sign-hint">${hint}</p>`:''}
-        ${sourceKey[line.key]?`<div class="annual-sources">${annualSources(sourceKey[line.key])}</div>`:''}</li>`;}).join('')}</ul>
+        ${sourceKey[line.key]?`<div class="annual-sources">${line.key==='contributions'?annualSources('health','Salud')+annualSources('pension','Pensión'):annualSources(sourceKey[line.key])}</div>`:''}</li>`;
+  };
+  const needsAttention=visibleLines.filter(line=>['difiere','alerta','sin_soporte'].includes(line.status));
+  const other=visibleLines.filter(line=>!needsAttention.includes(line));
+  return `${signStep(3,'Resultado del cotejo')}<p class="sign-summary" role="status"><strong>${summary||'Todavía no hay cifras para comparar.'}</strong></p>
+    <p class="mvp-status">Este cotejo es preliminar. Una diferencia no prueba un error y una coincidencia no aprueba la declaración.</p>
     ${result.message?`<section class="sign-message" aria-labelledby="sign-message-title">
-      <h3 id="sign-message-title">${result.questions.length?'Tu mensaje para quien la preparó':'Un mensaje para cerrar'}</h3>
-      <p><small class="isa-mode">Isa · Guía del caso</small> Lo redacté con lo que encontramos. Puedes cambiarlo antes de enviarlo por WhatsApp o correo.</p>
+      <h2 id="sign-message-title">Tu mensaje para quien preparó el borrador</h2>
+      <p>Puedes editarlo antes de copiarlo.</p>
       <label class="sr-only" for="sign-message-text">Mensaje</label>
-      <textarea id="sign-message-text" rows="${Math.min(14,4+result.questions.length*3)}">${esc(result.message)}</textarea>
-      <div class="annual-secondary"><button type="button" class="button primary lime" data-sign-copy>Copiar mensaje</button>
+      <textarea id="sign-message-text" rows="3">${esc(result.message)}</textarea>
+      <div class="sign-actions"><button type="button" class="button primary lime" data-sign-copy>Copiar mensaje</button>
         <button type="button" class="mvp-link quiet-button" data-sign-edit>Cambiar las cifras</button></div></section>`:
-      '<div class="annual-secondary"><button type="button" class="mvp-link quiet-button" data-sign-edit>Cambiar las cifras</button></div>'}
-    <p class="mvp-status">Una diferencia no prueba un error y una coincidencia no aprueba la declaración. Las cifras del borrador se comparan sin guardar el PDF. Quien firma decide.</p>`;
+      '<div class="annual-secondary"><button type="button" class="button primary lime" data-sign-edit>Cambiar las cifras</button></div>'}
+    ${needsAttention.length?`<section class="sign-differences" aria-labelledby="sign-differences-title"><h2 id="sign-differences-title">Cifras por revisar (${needsAttention.length})</h2>
+      <ul class="sign-lines">${needsAttention.map(renderLine).join('')}</ul></section>`:''}
+    ${other.length?`<details class="sign-more sign-other"><summary>${other.length===counts.coincide?`Cifras que coinciden (${other.length})`:`Coincidencias y otras cifras (${other.length})`}</summary>
+      <ul class="sign-lines">${other.map(renderLine).join('')}</ul></details>`:''}
+    ${signPrivacy}`;
 }
 
 function signTask(){
@@ -851,7 +892,7 @@ function annualReceipt(receipt, replacing){
 
 const guidanceTags={
   por_confirmar:'Por confirmar',
-  fuera_de_alcance:'Ajustar en MUISCA',
+  fuera_de_alcance:'Revisión adicional',
   aclarar:'Soporte clave',
   nota:'Nota informativa',
 };
@@ -861,77 +902,73 @@ function annualDraftGuideSection(draft){
   if(draft.status!=='ready'){
     const route=href('mi-anio/calculo/'+(draft.route||'certificados'));
     return `<section class="annual-draft" aria-label="${esc(draft.title)}">
-      <div class="annual-draft-head"><h3>${esc(draft.title)}</h3><span class="annual-badge annual-badge-muted">Pendiente F220</span></div>
+      <div class="annual-draft-head"><h3>${esc(draft.title)}</h3></div>
       <p class="annual-draft-copy">${esc(draft.summary)}</p>
-      <div class="annual-secondary"><a class="mvp-link" href="${route}">Completar datos del Formulario 220</a></div>
+      <div class="annual-secondary"><a class="mvp-link" href="${route}">Completar datos del certificado laboral</a></div>
     </section>`;
   }
   const rows=(draft.lines||[]).map(line=>`<li>
     <div class="annual-draft-row">
       <div class="annual-draft-meta">
-        <span class="annual-casilla">C${esc(line.casilla)}</span>
-        <div><strong>${esc(line.label)}</strong><span class="annual-draft-source">${esc(line.source)}</span></div>
+        <div><strong>${esc(line.label)}</strong><small class="annual-draft-source">Casilla ${esc(line.casilla)}${line.value==null?'':' · '+esc(line.source)}</small></div>
       </div>
-      <strong class="annual-money annual-draft-val">${line.value!=null?money(line.value):'Por definir'}</strong>
+      <strong class="annual-money annual-draft-val">${line.value!=null?money(line.value):'Por confirmar'}</strong>
     </div>
     <p class="annual-draft-note">${esc(line.note)}</p>
   </li>`).join('');
   const adjustments=draft.adjustments||[];
   const adjHtml=adjustments.length?`<div class="annual-draft-adjustments">
-    <h4>Qué ajustar tú mismo en MUISCA antes de firmar</h4>
+    <h3>Otros conceptos por revisar</h3>
     <ul>${adjustments.map(item=>`<li>
-      <div class="annual-draft-adj-head"><strong>Casilla ${esc(item.casillas)} · ${esc(item.title)}</strong>${item.value!=null?`<strong class="annual-money">${money(item.value)}</strong>`:''}</div>
+      <div class="annual-draft-adj-head"><strong>${esc(item.title)}</strong></div>
+      <small class="annual-draft-source">Casilla ${esc(item.casillas)}${item.value!=null?' · Referencia '+money(item.value):''}</small>
       <p>${esc(item.detail)}</p>
     </li>`).join('')}</ul>
   </div>`:'';
-  return `<section class="annual-draft" aria-label="Borrador base del Formulario 210">
-    <div class="annual-draft-head"><h3>${esc(draft.title)}</h3><span class="annual-badge annual-badge-ok">Sin contador · Base parcial</span></div>
+  return `<details class="annual-draft annual-disclosure">
+    <summary><strong>Ver el borrador base laboral</strong><small>Detalle del Formulario 210 · alcance parcial</small></summary>
     <p class="annual-draft-summary"><strong>${esc(draft.summary)}</strong></p>
     <p class="annual-draft-copy">${esc(draft.disclaimer)}</p>
     <ul class="annual-draft-lines">${rows}</ul>
     ${adjHtml}
-  </section>`;
+  </details>`;
 }
 
-function annualGuidanceSection(items, headingText, subtitle=''){
+function annualGuidanceSection(items, headingText){
   if(!items.length)return '';
   return `<section class="annual-guidance" aria-label="${esc(headingText)}">
-    <div class="annual-guidance-head"><h3>${esc(headingText)}</h3>${subtitle?`<p class="annual-plan-intro">${esc(subtitle)}</p>`:''}</div>
+    <div class="annual-guidance-head"><h3>${esc(headingText)}</h3></div>
     <ol class="annual-guidance-list">${items.map((item,index)=>
       `<li class="annual-guidance-item annual-guidance-${esc(item.kind)}">
         <span class="annual-step-num" aria-hidden="true">${index+1}</span>
         <div class="annual-step-body">
           <div class="annual-step-head"><strong>${esc(item.title)}</strong><span class="annual-tag">${esc(guidanceTags[item.kind]||'Revisar')}</span></div>
           <p class="annual-step-action">${esc(item.action)}</p>
-          <p class="annual-step-where">${esc(item.where)}</p>
+          <details class="annual-step-where annual-disclosure"><summary>Dónde buscar</summary><p>${esc(item.where)}</p></details>
         </div>
       </li>`).join('')}</ol></section>`;
 }
 
 function annualTaxReviewGuidance(tax){
   const guidance=tax.guidance??[];
-  if(!guidance.length)return [tax.reason?`<p class="mvp-notice">${esc(tax.reason)}</p>`:'',false,false];
+  if(!guidance.length)return [tax.reason?`<p class="mvp-notice">${esc(tax.reason)}</p>`:'',false];
   const pending=guidance.filter(item=>item.kind==='por_confirmar');
   const others=guidance.filter(item=>item.kind!=='por_confirmar');
-  const onlyPending=pending.length===guidance.length;
-  const intro=onlyPending
-    ?'<p class="mvp-notice"><strong>Te faltan datos por confirmar para terminar el flujo</strong>Marcaste «No sé» en los puntos de abajo. Consulta cada fuente sugerida y vuelve para completar tus respuestas.</p>'
+  const intro=pending.length
+    ?'<p class="mvp-notice"><strong>Confirma lo que falta</strong>Consulta las fuentes de los datos pendientes y luego actualiza tus respuestas.</p>'
     :'';
   const pendingCta=pending.length
-    ?`<div class="annual-secondary">${action('Ya tengo los datos: completar mis respuestas',href('mi-anio/calculo/'+(pending[0].route||'contexto')),onlyPending?'primary lime':'secondary')}</div>`:'';
+    ?`<div class="annual-secondary">${action('Completar mis respuestas',href('mi-anio/calculo/'+(pending[0].route||'contexto')),'primary lime')}</div>`:'';
   const repairRoute=!pending.length?others.find(item=>item.route)?.route:null;
   const repairCta=repairRoute
-    ?`<div class="annual-secondary">${action(repairRoute==='bienes'?'Revisar bienes y deudas':'Actualizar mis respuestas',href('mi-anio/calculo/'+repairRoute),'secondary')}</div>`:'';
-  const planIntro=pending.length
-    ?'Estos puntos adicionales requieren soportes aparte antes de cerrar tu declaración.'
-    :tax.draft_guide?.status==='ready'
-      ?'Puedes presentarla tú mismo en MUISCA partiendo del borrador base de arriba y siguiendo este orden:'
-      :'Sigue este orden para dejar tu declaración lista:';
+    ?`<div class="annual-secondary">${action(repairRoute==='bienes'?'Revisar bienes y deudas':'Actualizar mis respuestas',href('mi-anio/calculo/'+repairRoute),'primary lime')}</div>`:'';
+  const evidenceCta=!pendingCta&&!repairCta&&others.some(item=>item.kind==='aclarar')
+    ?`<div class="annual-secondary">${action('Ir a mis soportes',href('documentos'),'primary lime')}</div>`:'';
+  const cta=pendingCta||repairCta||evidenceCta;
   return [
-    intro+annualGuidanceSection(pending,'Qué falta confirmar y dónde conseguirlo')+pendingCta+
-      annualGuidanceSection(others,pending.length?'Además, cómo proceder con los demás puntos':'Tu ruta paso a paso',planIntro)+repairCta,
-    onlyPending,
-    Boolean(pendingCta||repairCta),
+    intro+cta+annualGuidanceSection(pending,'Datos por confirmar')+
+      annualGuidanceSection(others,pending.length?'Otros puntos por revisar':'Cómo proceder con tu caso'),
+    Boolean(cta),
   ];
 }
 
@@ -942,7 +979,7 @@ function annualTaxResult(tax){
   const exogenaReasons=!reasons.length&&tax.screening.exogena_met?tax.screening.criteria.filter(rule=>rule.reported_met===true):[];
   const estimate=tax.estimate;
   const receipt=snap.annual.receipt;
-  const [guidanceHtml, onlyPending, hasEditCta]=estimate?['',false,false]:annualTaxReviewGuidance(tax);
+  const [guidanceHtml, hasEditCta]=estimate?['',false]:annualTaxReviewGuidance(tax);
   const obligBadge=reasons.length?['annual-badge-ok','Obligación identificada']
     :exogenaReasons.length?['annual-badge-warn','Reportado en Exógena']
     :status==='sin_criterio_identificado'?['annual-badge-ok','Sin criterio identificado']
@@ -962,7 +999,8 @@ function annualTaxResult(tax){
     ${estimate?`<section class="annual-estimate" aria-label="Estimación para una primera declaración con ingresos laborales">
       <h3>${names[estimate.kind]}</h3><strong>${money(estimate.amount)}</strong>
       <p>Antes de sanciones e intereses. ${receipt?'Guardaste un PDF de constancia. La presentación está sin comprobar.':'La declaración sigue sin presentar en Renta Clara.'}</p>
-      ${isaExplain('resultado','saldo estimado')}
+      <div class="sign-actions"><a class="button primary lime" href="/api/cases/${snap.case.id}/annual-package" download>Descargar resumen con soportes</a>
+        ${isaExplain('resultado','saldo estimado')}</div>
     </section>
     <p>De los ingresos restamos los aportes obligatorios y la parte exenta. La tarifa del año se aplica a esa base. Luego se tienen en cuenta las retenciones y el anticipo.</p>
     <dl class="annual-values annual-tax-values">
@@ -970,8 +1008,8 @@ function annualTaxResult(tax){
         `<div><dt>${label}</dt><dd>${money(estimate.lines[line])}${line==='132'?isaExplain('retenciones','retenciones'):''}</dd></div>`).join('')}</dl>
       <p class="mvp-status">Los certificados respaldan los ingresos, aportes y retenciones. Los bienes y deudas los informaste tú.</p>
       <div class="annual-sources">${annualSources('gross')}</div>`:
-      annualDraftGuideSection(tax.draft_guide)+guidanceHtml}
-    ${annualNextSteps(receipt, onlyPending)}
+      guidanceHtml+annualDraftGuideSection(tax.draft_guide)}
+    ${annualNextSteps(receipt,{hasEstimate:Boolean(estimate),blocked:tax.step==='revisar',hasPrimary:hasEditCta})}
     ${hasEditCta?'':`<div class="annual-secondary"><a class="mvp-link" href="${href('mi-anio/calculo/contexto')}">Revisar mis respuestas</a></div>`}
     </div>`;
 }
@@ -1073,12 +1111,13 @@ function annualPage(parts){
   }
   const bank=snap.exogena_comparison;
   const bankVisible=bank.comparable||intake?.bank_rows>0||snap.documents.some(item=>item.kind==='bank');
-  return `${heading('Así fue tu '+snap.case.year+'.','Reúne tus datos, entiende cada cifra y prepara tu borrador a tu ritmo.','home')}
+  const taskHeading=signPage?'h1':'h2';
+  return `${signPage?'':heading('Así fue tu '+snap.case.year+'.','Reúne tus datos, entiende cada cifra y prepara tu borrador a tu ritmo.','home')}
     ${signPage?'':`<ol class="annual-steps" aria-label="Tu progreso">${['Tu año','Certificados','Tu situación','Resultado'].map((name,index)=>
       `<li class="${index===stage?'annual-current':index<stage?'annual-done':''}" ${index===stage?'aria-current="step"':''}><span class="annual-step-mark" aria-hidden="true">${index<stage?'✓':index+1}</span><span class="annual-step-name">${name}${index<stage?'<span class="sr-only">, paso completado</span>':''}</span></li>`).join('')}</ol>`}
     <div class="annual-layout">
-      <section class="annual-task mvp-card"><div class="annual-task-header"><h2 id="annual-task-title" tabindex="-1">${title}</h2>${isaOpenButton('mobile')}</div>${task}
-        ${receiptPage||signPage?`<a class="mvp-link annual-profile-edit" href="${href('mi-anio')}">Volver a Mi año</a>`:
+      <section class="annual-task mvp-card">${signPage?`<a class="mvp-link sign-return" href="${href('mi-anio')}">← Volver a Mi año</a>`:''}<div class="annual-task-header"><${taskHeading} id="annual-task-title" tabindex="-1">${title}</${taskHeading}>${isaOpenButton('mobile')}</div>${task}
+        ${signPage?'':receiptPage?`<a class="mvp-link annual-profile-edit" href="${href('mi-anio')}">Volver a Mi año</a>`:
           profile&&profile!=='other'&&!editProfile?`<a class="mvp-link annual-profile-edit" href="${href('mi-anio/perfil')}">Cambiar mi respuesta sobre el trabajo</a>`:''}
       </section>
       <aside class="annual-aside">
@@ -1089,7 +1128,7 @@ function annualPage(parts){
           <a class="mvp-link" href="${href('revisar')}">${bank.comparable?'Ver cotejo bancario':'Ir a Revisar banco'}</a>
         </section>`:''}
       </aside>
-    </div>${isaPanel(stage)}`;
+    </div>${isaPanel(stage,signPage)}`;
 }
 
 function isExogenaCase(){return snap.case?.workflow==='exogena';}
@@ -1419,7 +1458,7 @@ async function askIsa(form,question,focus){
     const atEnd=conversation.scrollHeight-conversation.scrollTop-conversation.clientHeight<32;
     turn.innerHTML=isaReply(question,result);
     turn.classList.add('isa-arrived');
-    suggestions.innerHTML=isaSuggestions(Number(panel.dataset.stage),chat.goal,result.topic,result.simplified,result.followup,Boolean(result.guidance));
+    suggestions.innerHTML=isaSuggestions(Number(panel.dataset.stage),chat.goal,result.topic,result.simplified,result.followup,Boolean(result.guidance),panel.hasAttribute('data-sign-page'));
     if(panel.open&&atEnd&&!dialog.open){
       conversation.scrollTop+=turn.getBoundingClientRect().top-conversation.getBoundingClientRect().top-12;
     }
@@ -1466,6 +1505,23 @@ async function advanceAnnual(form,page='mi-anio'){
   }
 }
 
+async function renderSignStep(form){
+  if(form)form.dataset.dirty='no';
+  await render(false);
+  const title=app.querySelector('#annual-task-title');
+  title?.scrollIntoView({block:'start'});
+  title?.focus({preventScroll:true});
+}
+
+function keepSignEdits(draft,form){
+  if(!form)return;
+  const data=new FormData(form);
+  draft.facts=data.getAll('fact');
+  if(!form.hasAttribute('data-sign-readings')){
+    draft.raw=Object.fromEntries([...signAmountKeys,'balance_kind'].map(key=>[key,data.get(key)??'']));
+  }
+}
+
 app.addEventListener('submit',async event=>{
   const form=event.target;if(!form.matches('[data-form]'))return;
   if(form.dataset.pending==='yes'){event.preventDefault();return;}
@@ -1473,15 +1529,75 @@ app.addEventListener('submit',async event=>{
   event.preventDefault();
   const type=form.dataset.form;
   if(type==='guide-question'){await askIsa(form,form.elements.question.value.trim());return;}
+  if(type==='sign-start'){
+    const draft=syncSign(),method=new FormData(form).get('method');
+    if(!draft||!['pdf','manual'].includes(method))return;
+    draft.lastMethod=method;
+    draft.mode=method;
+    if(method==='pdf')draft.notice=null;
+    await renderSignStep(form);
+    return;
+  }
+  if(type==='sign-upload'){
+    const draft=syncSign(),file=new FormData(form).get('file'),btn=form.querySelector('[data-f210-read]');
+    if(!draft)return;
+    if(!file?.name.toLowerCase().endsWith('.pdf')||file.size>10*1024*1024){
+      formError(form,new Error('Selecciona un PDF de hasta 10 MiB.'));
+      return;
+    }
+    form.querySelector('.mvp-error')?.remove();
+    form.dataset.pending='yes';
+    btn.disabled=true;btn.textContent='Leyendo PDF…';
+    const isCurrent=()=>form.isConnected&&signDraft===draft&&path()[1]===caseId&&path()[3]==='antes-de-firmar';
+    try{
+      const base64=await fileBase64(file);
+      if(!isCurrent())return;
+      const parsed=await api(`/api/cases/${caseId}/inspect-f210`,{name:file.name,base64});
+      if(!isCurrent())return;
+      if(parsed.anio_coincide===false||parsed.titular_coincide===false){
+        throw new Error(parsed.anio_coincide===false?`Este PDF es de ${parsed.anio}. Elige un borrador de ${snap.case.year}.`:'La identificación del PDF no coincide con la de este caso.');
+      }
+      if(parsed.state!=='datos_extraidos'){
+        draft.notice=parsed.notice||'No pudimos leer las cifras de esta copia. Escríbelas a mano.';
+        draft.mode='manual';
+      }else{
+        // Start with this file's values only. Never mix figures from two drafts.
+        draft.values=parsed.values;
+        draft.raw=null;
+        const complete=['gross','withholding','balance','balance_kind'].every(key=>draft.values[key]!=null);
+        draft.mode=complete?'review':'manual';
+        draft.notice=complete?null:'Leímos parte del PDF. Revisa las cifras y completa las que faltan.';
+      }
+      await renderSignStep(form);
+    }catch(error){
+      if(isCurrent())formError(form,error);
+    }finally{
+      form.dataset.pending='no';
+      btn.disabled=false;btn.textContent='Leer PDF del borrador';
+    }
+    return;
+  }
   if(type==='sign-check'){
     const draft=syncSign(),data=new FormData(form);
+    if(!draft)return;
     try{
-      const values={balance_kind:data.get('balance_kind')};
-      for(const key of ['gross','contributions','withholding','balance',...signOptionalLines.map(([item])=>item)])values[key]=pesos(data.get(key));
-      draft.values=values;draft.facts=data.getAll('fact');draft.compared=true;
+      if(!form.hasAttribute('data-sign-readings')){
+        const values={balance_kind:data.get('balance_kind')};
+        for(const key of signAmountKeys){
+          try{values[key]=pesos(data.get(key));}
+          catch(error){
+            const input=form.elements[key],details=input.closest('details');
+            if(details)details.open=true;
+            input.focus();
+            throw error;
+          }
+        }
+        if(['gross','withholding','balance','balance_kind'].some(key=>values[key]==null))throw new Error('Completa las cifras principales antes de comparar.');
+        draft.values=values;
+      }
+      draft.raw=null;draft.facts=data.getAll('fact');draft.compared=true;
     }catch(error){formError(form,error);return;}
-    form.dataset.dirty='no';await render(false);
-    const title=document.querySelector('#annual-task-title');title?.scrollIntoView({block:'start'});title?.focus({preventScroll:true});
+    await renderSignStep(form);
     return;
   }
   const button=event.submitter||form.querySelector('button[type=submit]')||form.querySelector('button:not([type=button])'),old=button.textContent;
@@ -1574,7 +1690,7 @@ app.addEventListener('change',event=>{
     if(chat&&Object.hasOwn(isaGoals,goal)){
       chat.goal=goal;
       const panel=event.target.closest('.isa-dialog');
-      panel.querySelector('.isa-suggestions').innerHTML=isaSuggestions(Number(panel.dataset.stage),goal);
+      panel.querySelector('.isa-suggestions').innerHTML=isaSuggestions(Number(panel.dataset.stage),goal,undefined,false,null,false,panel.hasAttribute('data-sign-page'));
     }
     return;
   }
@@ -1641,37 +1757,28 @@ app.addEventListener('click',async event=>{
     task?.focus({preventScroll:true});task?.scrollIntoView({block:'start'});
     return;
   }
-  if(event.target.closest('[data-f210-read]')){
-    const input=app.querySelector('[data-f210-input]'),btn=event.target.closest('[data-f210-read]'),file=input?.files?.[0];
-    if(!file){toast('Elige primero el archivo PDF del Formulario 210.');input?.focus();return;}
-    if(!file.name.toLowerCase().endsWith('.pdf')||file.size>10*1024*1024){toast('Selecciona un PDF de hasta 10 MiB.');return;}
-    btn.disabled=true;btn.textContent='Leyendo PDF…';
-    try{
-      const base64=await fileBase64(file);
-      const parsed=await api(`/api/cases/${snap.case.id}/inspect-f210`,{name:file.name,base64});
-      const draft=syncSign();
-      if(draft){
-        draft.meta=parsed;
-        if(parsed.state==='datos_extraidos'){
-          draft.values={...draft.values,...parsed.values};
-          draft.compared=false;
-        }
-      }
-      await render(false);
-      if(parsed.state==='datos_extraidos')toast('Casillas leídas del PDF en memoria. Revisa y compara.');
-    }catch(error){
-      const box=app.querySelector('#sign-upload-feedback');
-      if(box)box.innerHTML=`<p class="mvp-error" role="alert">${esc(error.message)}</p>`;else toast(error.message);
-      if(btn.isConnected){btn.disabled=false;btn.textContent='Leer PDF del borrador';}
-    }
+  const signMode=event.target.closest('[data-sign-mode]');
+  if(signMode){
+    const draft=syncSign(),form=app.querySelector('.sign-form');
+    if(!draft||form?.dataset.pending==='yes')return;
+    if(form?.dataset.form==='sign-check')keepSignEdits(draft,form);
+    draft.mode=signMode.dataset.signMode==='choose'?null:'manual';
+    await renderSignStep(form);
     return;
   }
   if(event.target.closest('[data-sign-sample]')){
-    const draft=syncSign();draft.values={...draft.values,...Object.fromEntries(Object.entries(signSample).map(([key,value])=>[key,key==='balance_kind'?value:pesos(value)]))};
-    app.querySelectorAll('form[data-form="sign-check"]').forEach(form=>{form.dataset.dirty='no';});
-    await render(false);toast('Cargamos un borrador sintético. Revísalo y compáralo.');return;
+    const draft=syncSign();
+    if(!draft)return;
+    draft.values=Object.fromEntries(Object.entries(signSample).map(([key,value])=>[key,key==='balance_kind'?value:pesos(value)]));
+    draft.mode='manual';draft.raw=null;draft.notice=null;
+    await renderSignStep(app.querySelector('.sign-form'));
+    return;
   }
-  if(event.target.closest('[data-sign-edit]')){syncSign().compared=false;await render(false);document.querySelector('#annual-task-title')?.focus();return;}
+  if(event.target.closest('[data-sign-edit]')){
+    const draft=syncSign();
+    if(draft){draft.compared=false;draft.mode='manual';await renderSignStep();}
+    return;
+  }
   if(event.target.closest('[data-sign-copy]')){
     try{await navigator.clipboard.writeText(document.querySelector('#sign-message-text').value);toast('Mensaje copiado. Tú decides a quién enviarlo.');}
     catch{toast('No pudimos copiar el mensaje. Selecciónalo y cópialo a mano.');}

@@ -340,6 +340,7 @@ test('Isa renders fact cards, cited DIAN sources, and escaped followup suggestio
   assert.match(html,/class="isa-case-facts"/);
   assert.match(html,/isa-state-confirmado[\s\S]*Confirmado/);
   assert.match(html,/isa-state-por_aclarar[\s\S]*Por aclarar/);
+  assert.match(html,/<details class="isa-more-facts annual-disclosure"><summary>Más datos del caso \(2\)/);
   assert.doesNotMatch(html,/<script>|<img onerror=|javascript:alert/);
   assert.match(html,/Referencia DIAN · personas naturales AG2025 · Revisado 2026-11-14/);
   assert.match(html,/Portal DIAN · Sección RUT/);
@@ -422,9 +423,9 @@ test('Antes de firmar detects missing-employer withholding, explains balance del
       issue:null,
       tax_revision:1,
       tax:{step:'resultado',facts:{},screening:{status:'ok',criteria:[]},estimate:{kind:'a_favor',amount:'120000000'},reason:null},
-      intake:{payroll:[
-        {name:'Norte Ejemplo SAS',nit:'9001',rows:[{cents:'4000000000'}]},
-        {name:'Nube Ejemplo SAS',nit:'9002',rows:[{cents:'3000000000'}]}
+      intake:{report_id:'synthetic-report',payroll:[
+        {name:'Norte Ejemplo SAS',nit:'9001',rows:[{cents:'4000000000',cell:'F21'}]},
+        {name:'Nube Ejemplo SAS',nit:'9002',rows:[{cents:'3000000000',cell:'F22'}]}
       ]},
       certificates:[
         {id:'c1',kind:'employment_first',confirmed:{issuer_nit:{value:'9001'},gross:{value:'4000000000'},health:{value:'160000000'},pension:{value:'160000000'},withholding:{value:'40000000'}}},
@@ -436,7 +437,8 @@ test('Antes de firmar detects missing-employer withholding, explains balance del
   assert.match(h.run('signForm(syncSign())'),/data-sign-sample/);
   const stage3Html=h.run("annualPage(['caso','example','mi-anio','antes-de-firmar'])");
   assert.match(stage3Html,/id="isa-dialog"[^>]*data-stage="3"/);
-  assert.match(stage3Html,/¿Cómo se calculó mi saldo estimado\?/);
+  assert.match(stage3Html,/¿Qué cifras compara este paso del borrador\?/);
+  assert.doesNotMatch(stage3Html,/¿Cómo se calculó mi saldo estimado\?/);
 
   h.run("Object.assign(syncSign(),{values:{gross:'7000000000',contributions:'560000000',withholding:'40000000',balance:'40000000',balance_kind:'a_favor'},facts:['dependientes','compras'],compared:true});");
   const explained=h.run('signCheck(signDraft,snap.annual)');
@@ -457,10 +459,13 @@ test('Antes de firmar detects missing-employer withholding, explains balance del
   const resHtml=h.run('signResult(signDraft)');
   assert.match(resHtml,/2 cifras coinciden · 2 no coinciden/);
   assert.match(resHtml,/Salarios reportados a la DIAN<\/dt><dd>\$ 70\.000\.000<\/dd>/);
+  assert.match(resHtml,/href="\/api\/exogena\/synthetic-report\/file" download>Excel · Reporte!F22/);
   assert.match(resHtml,/Nube Ejemplo SAS/);
   assert.match(resHtml,/Con menos retenciones, el saldo a pagar sube/);
   assert.match(resHtml,/El saldo cambia en el mismo valor que las retenciones que faltan/);
   assert.match(resHtml,/id="sign-message-text"/);
+  assert.ok(resHtml.indexOf('data-sign-copy')<resHtml.indexOf('Cifras por revisar'));
+  assert.match(resHtml,/<details class="sign-more sign-other"><summary>Cifras que coinciden \(2\)/);
 
   h.run("signDraft.values.balance='50000000';signDraft.values.balance_kind='a_pagar';");
   const unexplained=h.run('signCheck(signDraft,snap.annual)');
@@ -503,7 +508,8 @@ test('all-unknown answers keep stage 2 active, show where to get each datum, and
   assert.match(page,/Falta confirmar datos para continuar/);
   assert.doesNotMatch(page,/<script>/);
   assert.match(page,/Casilla 53 del RUT en la DIAN/);
-  assert.match(page,/class="button primary lime"[^>]*href="#\/caso\/example\/mi-anio\/calculo\/contexto"[^>]*>Ya tengo los datos: completar mis respuestas/);
+  assert.match(page,/class="button primary lime"[^>]*href="#\/caso\/example\/mi-anio\/calculo\/contexto"[^>]*>Completar mis respuestas/);
+  assert.doesNotMatch(page,/Cómo presentar en la DIAN/);
   assert.equal(page.match(/class="button primary lime"/g).length,1);
 
   h.run(`snap.annual.profile=null;snap.annual.totals=null;snap.annual.certificates=[];`);
@@ -551,7 +557,7 @@ test('revisar step renders exogena obligation badge, numbered action steps, and 
   assert.match(page,/95\.000\.000/);
   assert.match(page,/<ol class="annual-guidance-list">/);
   assert.match(page,/class="annual-step-num"[^>]*>1</);
-  assert.match(page,/Tu ruta paso a paso/);
+  assert.match(page,/Cómo proceder con tu caso/);
   assert.match(page,/Actualizar mis respuestas/);
   assert.doesNotMatch(page,/Revisar mis respuestas/);
   assert.doesNotMatch(page,/Dónde consultarlo \/ qué revisar/);
@@ -601,13 +607,13 @@ test('annual page renders concrete self-filing Formulario 210 draft guide on out
     }
   };`);
   const page=h.run("annualPage(['caso','example','mi-anio'])");
-  assert.match(page,/Sin contador · Base parcial/);
-  assert.match(page,/Tu borrador base para el Formulario 210/);
-  assert.match(page,/>C29</);
-  assert.match(page,/>C32</);
-  assert.match(page,/>C129</);
+  assert.match(page,/<details class="annual-draft annual-disclosure">/);
+  assert.match(page,/Ver el borrador base laboral/);
+  assert.match(page,/Casilla 29/);
+  assert.match(page,/Casilla 32/);
+  assert.match(page,/Casilla 129/);
   assert.match(page,/Casilla 28/);
-  assert.match(page,/Ajustar en MUISCA/);
+  assert.match(page,/Revisión adicional/);
   assert.doesNotMatch(page,/Revisar con contador/);
   assert.equal(page.match(/class="button primary lime"/g).length,1);
 });
@@ -649,11 +655,10 @@ test('Antes de firmar detects double-sum on casilla 32, DIAN 1000 rounding, patr
   assert.match(res.message,/arrastrado del año anterior en casilla 131/);
 
   h.run(`snap={case:{id:'example',identity:'1000000001',year:'2025',role:'owner'},user:{id:'u1'},revision:1,review_revision:1,documents:[],annual:${annual}};session={user:{id:'u1'}};`);
-  const formHtml=h.run(`signForm(${doubleDraft})`);
+  const formHtml=h.run(`signForm({...(${doubleDraft}),mode:'pdf'})`);
   assert.match(formHtml,/data-f210-input/);
   assert.match(formHtml,/data-f210-read/);
-  assert.match(formHtml,/No coincide.*cédula|identificación del PDF no coincide/i);
-  assert.match(formHtml,/El año del PDF \(2024\) no coincide/);
+  assert.doesNotMatch(formHtml,/<input name="gross"/);
   const resultHtml=h.run(`signResult(${doubleDraft})`);
   assert.match(resultHtml,/Coincide · redondeo DIAN/);
   assert.match(resultHtml,/sumado encima del total de ingresos brutos/);

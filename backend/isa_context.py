@@ -33,6 +33,9 @@ CONCEPT_CUE = re.compile(
     r"certificado de ingresos|contador|terceros|sugerida|intereses|sanciones|"
     r"retencion en la fuente|alcance|tope|limites)\b"
 )
+EXOGENA_CORRECTION = re.compile(
+    r"\b(?:corrij[oa]|corregir|corrige|correccion|error|equivocad[oa]|no coincide)\b"
+)
 MUTATION_TARGETS = (
     r"(?:(?:mis?|los?|las?|el|la|est[eoa]s?|es[oa]s?|tod[oa]s? (?:los?|las?|mis?)) )?"
     r"(?:certificados?|soportes?|exogena|borrador|datos?|cifras?|bienes|deudas|extractos?|patrimonio|constancia)\b"
@@ -61,7 +64,6 @@ GUIDANCE_CASE_NOTES = {
     "residencia_por_aclarar": "La residencia fiscal determina qué reglas aplican y si el cálculo automático del caso puede continuar.",
     "retenciones_del_ano": "Las retenciones laborales confirmadas se restan del impuesto estimado, pero no prueban por sí solas que la declaración ya fue presentada.",
     "perfil_fuera_calculo": "Si además de salarios hubo pensión, honorarios, arriendos o beneficios especiales, el cálculo automático se detiene para revisión humana.",
-    "exogena_reporte_terceros": "La exógena muestra lo que terceros reportaron y la sugerida es un borrador de la DIAN; ambos deben contrastarse con tus certificados reales.",
 }
 
 
@@ -396,11 +398,12 @@ def _profile_fact_cards(ctx):
 
 def fact_cards(ctx, topic, guidance_id=None):
     """Return up to 4 concise fact cards separating confirmed facts, unknowns, and pending steps."""
+    payer_label = "pagador laboral" if ctx["payroll_count"] == 1 else "pagadores laborales"
     exogena_card = {
         "disponible": {
             "label": "Exógena DIAN",
             "value": (
-                f"Datos de terceros: {ctx['payroll_count']} pagador(es) laboral(es)"
+                f"Datos de terceros: {ctx['payroll_count']} {payer_label}"
                 + (" · con otros conceptos" if ctx["has_additional_exogena"] else "")
                 + " · falta cotejar cifras"
             ),
@@ -418,7 +421,8 @@ def fact_cards(ctx, topic, guidance_id=None):
         detail = ("Salarios, aportes y retenciones confirmados"
                   if "campos_renta_certificados" in ctx["confirmed"]
                   else "Salarios y retenciones confirmados · faltan brutos o aportes para renta")
-        cert_card = {"label": "Certificados laborales", "value": f"{ctx['confirmed_cert_count']} confirmado(s) · {detail}", "state": "confirmado", "source": "Certificados"}
+        cert_label = "confirmado" if ctx["confirmed_cert_count"] == 1 else "confirmados"
+        cert_card = {"label": "Certificados laborales", "value": f"{ctx['confirmed_cert_count']} {cert_label} · {detail}", "state": "confirmado", "source": "Certificados"}
     elif ctx["has_unconfirmed_cert"]:
         cert_card = {"label": "Certificados laborales", "value": "Cargado · falta confirmar cifras y página", "state": "pendiente", "source": "Certificados"}
     else:
@@ -568,6 +572,16 @@ def _retentions_detail(ctx):
     return "Falta cargar o confirmar tus certificados laborales para sumar las retenciones verificadas de tu caso."
 
 
+def _exogena_detail(ctx):
+    if ctx["bank_diff_nonzero"]:
+        return "En tu caso hay una diferencia entre el saldo bancario del certificado y un dato reportado en la Exógena."
+    if ctx["intake_state"] == "disponible":
+        return "Ya guardaste el Excel. Busca la fila que quieres comparar con tu soporte."
+    if ctx["intake_state"] == "incompatible":
+        return "El Excel guardado corresponde a otro caso. Usa el archivo de este titular y año."
+    return "Puedes cargar el Excel de este caso desde Mi año."
+
+
 def compose_concept_answer(entry, ctx, simple=False):
     """Build Isa's plain explanation connected directly to what is confirmed or pending in the case."""
     notes = GUIDANCE_SIMPLE_NOTES if simple else GUIDANCE_CASE_NOTES
@@ -580,6 +594,7 @@ def compose_concept_answer(entry, ctx, simple=False):
         "rut_y_firma": _filing_detail,
         "declarar_y_pagar": _filing_detail,
         "retenciones_del_ano": _retentions_detail,
+        "exogena_reporte_terceros": _exogena_detail,
     }
     connector = connectors.get(entry["id"])
     detail = connector(ctx) if connector else case_status_note(ctx)
@@ -602,9 +617,13 @@ def is_concept_query(question, asked, focus, topic, guidance_match):
     entry, score, lexical = guidance_match
     if topic == "otra" and score >= 3.5:
         return True
-    if not (lexical and score >= 5.0 and CONCEPT_CUE.search(norm_q)):
+    if not lexical or score < 5.0:
         return False
     eid = entry["id"]
+    if eid == "exogena_reporte_terceros" and EXOGENA_CORRECTION.search(norm_q):
+        return True
+    if not CONCEPT_CUE.search(norm_q):
+        return False
     if eid in OVERRIDE_CONCEPT_IDS:
         return True
     if eid == "declarar_y_pagar" and re.search(r"\b(?:pagar|pago|saldo a favor|diferencia)\b", norm_q):

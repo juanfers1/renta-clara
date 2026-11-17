@@ -1,5 +1,5 @@
 /* New functional states, same approved identity. No new design system. */
-.functional-app {font-size:16px}
+.functional-app {font-size:16px;--muted:#566a60}
 .auth-layout {max-width:1120px;margin:0 auto;padding:60px 32px;display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:start}
 .auth-intro .brand {margin-bottom:48px}
 .auth-intro h1 {font-size:42px;letter-spacing:-1.8px;margin:24px 0}
@@ -19,9 +19,9 @@
 .mvp-form select,.isa-goal select {appearance:none;-webkit-appearance:none;padding-right:42px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%23173f3d' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1.5 5 5 5-5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 15px center;background-size:12px 8px}
 .mvp-form select:invalid {color:var(--muted)}
 .mvp-form select option {color:var(--forest)}
-.mvp-form input[type=file],.sign-upload-controls input[type=file] {padding:7px;border:1px dashed #b6c7b5;border-radius:8px;min-height:48px;background:#fbfcf8;color:var(--muted);font-size:14px;cursor:pointer}
-.mvp-form input[type=file]::file-selector-button,.sign-upload-controls input[type=file]::file-selector-button {font:inherit;font-weight:700;color:var(--forest);background:#fff;border:1px solid #ccd8c8;border-radius:6px;min-height:36px;padding:7px 14px;margin-right:12px;cursor:pointer}
-.mvp-form input[type=file]:hover::file-selector-button,.sign-upload-controls input[type=file]:hover::file-selector-button {background:#f3f6ed;border-color:#9aaf92}
+.mvp-form input[type=file] {padding:7px;border:1px dashed #b6c7b5;border-radius:8px;min-height:48px;background:#fbfcf8;color:var(--muted);font-size:14px;cursor:pointer}
+.mvp-form input[type=file]::file-selector-button {font:inherit;font-weight:700;color:var(--forest);background:#fff;border:1px solid #ccd8c8;border-radius:6px;min-height:36px;padding:7px 14px;margin-right:12px;cursor:pointer}
+.mvp-form input[type=file]:hover::file-selector-button {background:#f3f6ed;border-color:#9aaf92}
 .mvp-form fieldset {display:grid;gap:10px;border:0;margin:0;padding:0;min-width:0}
 .mvp-form legend {margin:0 0 12px;padding:0;font-size:15px;font-weight:750;color:var(--forest)}
 .mvp-form fieldset .checkbox-label {min-height:48px;padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:#f8faf4}
@@ -106,7 +106,8 @@
 .annual-current .annual-step-mark {background:var(--lime)}
 .annual-layout {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:24px;align-items:start}
 .annual-task {padding:30px;overflow-wrap:anywhere}
-.annual-task h2 {font-size:clamp(25px,3vw,34px);letter-spacing:-.7px;line-height:1.18}
+.annual-task-header :is(h1,h2) {font-size:clamp(25px,3vw,34px);letter-spacing:-.7px;line-height:1.18}
+.annual-task h1 {margin:0 0 12px}
 .annual-task p,.annual-guide p,.annual-bank p {line-height:1.6}
 .annual-task form .button,.annual-guide form .button {justify-self:start}
 .annual-profile fieldset {margin-top:12px}
@@ -120,7 +121,7 @@
 .mvp-form .annual-choice .checkbox-label {align-items:center;padding-block:9px}
 .annual-choice .checkbox-label input {margin:0}
 .annual-choice .checkbox-label span {white-space:nowrap}
-.annual-aside {display:grid;gap:20px;min-width:0}
+.annual-aside {display:grid;gap:20px;min-width:0;align-self:start;position:sticky;top:24px}
 .annual-guide {background:#eaf0e2;border:1px solid var(--line);border-radius:20px;padding:22px;overflow-wrap:anywhere}
 .annual-task-header {display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:0 14px}
 .annual-task-header .isa-open-mobile {display:none}
@@ -167,6 +168,7 @@
 .isa-case-fact-top {display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;font-size:13px}
 .isa-case-fact p {margin:0;font-size:13px;line-height:1.45;color:var(--forest)}
 .isa-case-fact small {font-size:12px;color:var(--muted)}
+.isa-more-facts summary {font-size:13px}
 .isa-badge {display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.01em;white-space:nowrap}
 .isa-state-confirmado .isa-badge {background:#e2efd8;color:#173f3d}
 .isa-state-recibido {border-color:#c6d8dd;background:#f4f8f9}
@@ -232,12 +234,13 @@
 .annual-estimate h3 {font-size:16px}
 .annual-estimate strong {display:block;font-size:clamp(26px,4.5vw,38px);margin-top:4px;font-variant-numeric:tabular-nums}
 .annual-estimate p {color:#e3ede5;margin-bottom:0;font-size:14px}
+.annual-estimate .sign-actions {margin-top:12px}
 .annual-tax-values {padding:14px}
 .annual-next {margin-top:26px;padding-top:22px;border-top:1px solid var(--line)}
 .annual-next h3 {font-size:19px;letter-spacing:-.2px}
 .annual-next>p {margin:6px 0 16px;color:var(--muted);font-size:14.5px}
 .annual-next ul {display:grid;gap:10px;margin:0;padding:0;list-style:none}
-.annual-next li {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 20px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:#fafcf7}
+.annual-next li {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;padding:10px 0;border-top:1px solid var(--line)}
 .annual-next li>div {flex:1 1 260px;min-width:0}
 .annual-next li strong {display:block;font-size:15.5px}
 .annual-next li>div>span {display:block;margin-top:2px;color:var(--muted);font-size:13.5px;line-height:1.5}
@@ -246,7 +249,6 @@
 .annual-guidance {margin:22px 0 12px}
 .annual-guidance-head {margin-bottom:12px}
 .annual-guidance-head h3 {font-size:19px;letter-spacing:-.2px;margin:0}
-.annual-plan-intro {margin:4px 0 0;font-size:14px;color:var(--muted)}
 .annual-guidance-list {display:grid;margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:14px;background:#fafcf7;overflow:hidden}
 .annual-guidance-item {display:grid;grid-template-columns:28px minmax(0,1fr);gap:14px;padding:16px 18px;align-items:start}
 .annual-guidance-item+.annual-guidance-item {border-top:1px solid var(--line)}
@@ -265,7 +267,11 @@
 .annual-guidance-nota .annual-tag {background:#e6ebe2;color:var(--muted)}
 .annual-step-action {margin:6px 0 0;font-size:14.5px;line-height:1.55;color:var(--forest)}
 .annual-step-where {margin:5px 0 0;font-size:13px;line-height:1.5;color:var(--muted)}
+.annual-step-where p {margin:0 0 8px}
+.annual-disclosure summary {min-height:44px;cursor:pointer;padding-block:11px;color:var(--action);font-weight:700}
 .annual-draft {margin:18px 0 22px;padding:18px;border:1px solid var(--line);border-radius:14px;background:#fff}
+.annual-disclosure.annual-draft {padding-block:7px}
+.annual-draft summary small {display:block;font-size:13px;font-weight:500;color:var(--muted);padding-inline-start:17px}
 .annual-draft-head {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin-bottom:10px}
 .annual-draft-head h3 {font-size:18px;margin:0;color:var(--forest)}
 .annual-draft-summary {margin:0 0 8px;padding:12px 14px;border-radius:10px;background:#edf3e4;font-size:14.5px;line-height:1.5;color:var(--forest)}
@@ -276,12 +282,11 @@
 .annual-draft-row {display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
 .annual-draft-meta {display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1 1 auto}
 .annual-draft-meta strong {display:block;font-size:14px;font-weight:720;color:var(--forest)}
-.annual-casilla {display:inline-flex;align-items:center;justify-content:center;min-width:40px;padding:3px 7px;border-radius:7px;background:#e3eee0;color:var(--forest);font-size:12px;font-weight:800;flex:none;margin-top:1px}
 .annual-draft-source {display:inline-block;margin-top:2px;font-size:12px;font-weight:650;color:var(--action)}
 .annual-draft-val {font-size:15px;font-weight:800;color:var(--forest);white-space:nowrap}
-.annual-draft-note {margin:6px 0 0 50px;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.annual-draft-note {margin:6px 0 0;font-size:14px;line-height:1.45;color:var(--muted)}
 .annual-draft-adjustments {margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
-.annual-draft-adjustments h4 {margin:0 0 10px;font-size:15px;color:var(--forest)}
+.annual-draft-adjustments h3 {margin:0 0 10px;font-size:15px;color:var(--forest)}
 .annual-draft-adjustments ul {list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .annual-draft-adjustments li {padding:11px 13px;border-radius:10px;background:#f4f8f0;border:1px solid #d9e4d1}
 .annual-draft-adj-head {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
@@ -289,33 +294,43 @@
 .annual-draft-adjustments li p {margin:5px 0 0;font-size:13px;line-height:1.5;color:#2c4d4a}
 .mvp-form legend small {display:block;margin-top:3px}
 .annual-choice-options.sign-kind {grid-template-columns:repeat(2,minmax(0,1fr))}
-.sign-upload-box {margin:14px 0 18px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:#f4f8f0}
-.sign-upload-box label {display:block;font-size:15px}
-.sign-upload-box .mvp-status {margin:4px 0 10px}
-.sign-upload-controls {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
-.sign-upload-controls input[type=file] {flex:1 1 220px;min-width:0}
-.sign-more {margin:8px 0 4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#f8faf5}
-.sign-more summary {cursor:pointer;font-weight:700;color:var(--forest)}
-.sign-more-fields {display:grid;gap:12px;margin-top:12px}
+.sign-return {display:inline-flex;align-items:center;min-height:44px;margin-bottom:4px}
+.annual-task-header :is(h1,h2) {scroll-margin-top:16px}
+.annual-task .sign-step {font-size:13px;color:var(--muted);font-weight:750;margin:0 0 8px}
+.sign-methods {display:grid;gap:10px}
+.sign-more {padding:0 13px;border:1px solid var(--line);border-radius:10px;background:#f8faf5}
+.sign-more summary {min-height:44px;padding-block:10px;cursor:pointer;font-weight:700;color:var(--forest)}
+.sign-more-fields,.mvp-form .sign-more-fields {display:grid;gap:12px;margin:6px 0 12px}
+.sign-form {gap:12px}
+.sign-actions {display:flex;align-items:center;gap:4px 14px;flex-wrap:wrap;margin-top:8px}
+.sign-actions .mvp-link {min-height:44px}
 .sign-summary {margin:4px 0 16px;padding:12px 14px;border-radius:10px;background:#edf3e4;font-size:16px}
-.sign-lines {display:grid;gap:12px;margin:0;padding:0;list-style:none}
-.sign-line {padding:16px;border:1px solid var(--line);border-left:4px solid var(--line);border-radius:12px;background:#fff;min-width:0}
-.sign-line.sign-ok {border-left-color:var(--action)}
-.sign-line.sign-diff {border-left-color:var(--amber);background:#fdfaf1}
+.sign-lines {margin:0;padding:0;list-style:none}
+.sign-differences,.sign-other {margin-top:20px}
+.sign-differences h2 {font-size:18px;margin-bottom:8px}
+.sign-line {padding:14px 0;border-top:1px solid var(--line);min-width:0}
 .sign-line-head {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 14px}
-.sign-line-head h3 {font-size:17px}
+.sign-line-head strong {font-size:17px}
 .sign-badge {flex:none;padding:3px 10px;border-radius:999px;background:#e8eedf;color:var(--forest);font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
 .sign-ok .sign-badge {background:#d2ebd7;color:var(--action)}
-.sign-diff .sign-badge {background:#f3e3b9;color:#5f420d}
+.sign-diff .sign-badge {background:#fbf2db;color:#5f420d;border:1px solid var(--amber)}
 .sign-line .mvp-status {margin:4px 0 10px}
-.sign-line .annual-values {background:#f6f8f0}
-.sign-diff .annual-values {background:#f7f1de}
+.sign-values {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;margin:0;font-variant-numeric:tabular-nums}
+.sign-values dt {font-size:13px;color:var(--muted)}
+.sign-values dd {margin:2px 0 0;font-size:17px;font-weight:750}
+.sign-values>div:nth-child(3):last-child {grid-column:1/-1}
+.sign-values .sign-report-sources {display:flex;flex-wrap:wrap;gap:0 14px}
+.sign-report-sources a {min-height:44px;font-size:13px}
+.sign-pdf-values {grid-template-columns:1fr;gap:0}
+.sign-pdf-values>div {display:flex;justify-content:space-between;align-items:baseline;gap:6px 12px;padding:7px 0;border-top:1px solid var(--line)}
+.sign-pdf-values dt,.sign-pdf-values dd {color:var(--forest);font-size:14px}
+.sign-pdf-values dt small {display:block}
+.sign-pdf-values dd {text-align:right;white-space:nowrap}
 .sign-hint {margin:10px 0 0!important;font-size:15px;line-height:1.55}
-.sign-message {margin-top:24px;padding:18px;border:1px solid var(--line);border-radius:14px;background:#eaf0e2}
-.sign-message h3 {font-size:20px;letter-spacing:-.3px}
-.sign-message p {margin:6px 0 12px;font-size:14px;color:var(--muted)}
-.sign-message .isa-mode {display:inline-block;margin-right:6px;padding:2px 8px;border-radius:999px;background:var(--forest);color:var(--lime);font-weight:700}
-.sign-message textarea {width:100%;min-width:0;padding:12px;border:1px solid #b6c7b5;border-radius:8px;background:#fff;color:var(--forest);font:inherit;font-size:15px;line-height:1.55;resize:vertical}
+.sign-message {margin-top:16px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:#edf3e4}
+.sign-message h2 {font-size:20px;letter-spacing:-.3px;margin-bottom:0}
+.sign-message p {margin:4px 0 8px;font-size:14px;color:var(--muted)}
+.sign-message textarea {display:block;width:100%;min-width:0;min-height:96px;height:104px;padding:10px 12px;border:1px solid #b6c7b5;border-radius:8px;background:#fff;color:var(--forest);font:inherit;font-size:15px;line-height:1.55;resize:vertical}
 .mvp-source-line {display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 0;border-bottom:1px solid var(--line)}
 .mvp-source-line strong {display:block;font-size:16px}
 .mvp-source-line span {display:block;font-size:14px;color:var(--muted)}
@@ -417,11 +432,13 @@
  #source-dialog{width:calc(100% - 20px);padding:18px;max-height:90vh}.mvp-viewer-header h2{font-size:19px}.mvp-viewer-header .button{padding:8px 12px;min-width:48px}
  .functional-app .page {padding:28px 20px 110px}.mvp-source-line{align-items:flex-start;flex-wrap:wrap}.mvp-actions .button{flex-grow:1}.field-box{padding:16px}
  .support-grid {grid-template-columns:minmax(0,1fr)}
- .annual-draft-note {margin-left:0}
 }
 @media(max-width:350px){.functional-app .page{padding-left:16px;padding-right:16px}.mvp-stage-strip{grid-template-columns:1fr}.mvp-page-heading h1{font-size:27px}.mvp-amount strong{font-size:26px}.mvp-heading-art{display:none}.session-email{display:none}}
-@media(max-width:980px) {
+@media(max-width:1100px) {
   .annual-layout {grid-template-columns:minmax(0,1fr)}
+  .annual-aside {position:static}
+}
+@media(max-width:980px) {
   .annual-task {padding:22px}
   .isa-launch {display:none}
   .annual-task-header .isa-open-mobile {display:inline-flex;margin-bottom:12px}
@@ -443,6 +460,9 @@
   .annual-task,.annual-guide {padding:18px}
   .annual-task form .button,.annual-guide form .button {justify-self:stretch}
   .annual-secondary .button {width:100%}
+  .sign-actions .button {width:100%}
+  .isa-suggestions {flex-wrap:nowrap;overflow-x:auto;padding:4px;gap:6px}
+  .isa-suggestion {flex:0 0 auto;max-width:85%;font-size:13px}
   .annual-choice-options {gap:8px}
   .mvp-form .annual-choice .checkbox-label {gap:7px;padding-inline:9px}
 }

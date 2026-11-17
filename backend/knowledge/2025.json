@@ -5,7 +5,7 @@
     "year": "2025",
     "topics": ["exogena", "correccion_exogena"],
     "keywords": ["exógena", "información reportada", "reportado por terceros", "no coincide", "dato incorrecto", "duplicado", "corregir exógena", "sugerida"],
-    "summary": "La Exógena reúne lo que otros reportaron sobre ti; ayuda a preparar la declaración, pero puede estar incompleta o contener errores. Contrástala con tus soportes de 2025. Si encuentras una inconsistencia, solicita la corrección al banco, empleador o persona que reportó: la DIAN no puede modificar ese reporte por ellos. La declaración debe reflejar tu situación real, aunque el reporte todavía no cambie.",
+    "summary": "Compara lo que figura en la Exógena con tus soportes de 2025. Si una cifra difiere, solicita la corrección al banco, empleador o persona que reportó el dato. La DIAN no modifica el reporte por ellos. La declaración debe reflejar tu situación real, incluso si la corrección sigue pendiente.",
     "sources": [{"title": "DIAN · Preparación 2025", "url": "https://micrositios.dian.gov.co/renta-personas-naturales-ag-2025/preparese-para-la-declaracion/", "section": "Información exógena, preguntas 7, 8 y 10"}],
     "reviewed_on": "2026-11-14",
     "scope": "personas naturales AG2025",
